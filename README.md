@@ -21,8 +21,10 @@ paar Komfort-Makros.
 
 Voraussetzung: gejailbreakte PS5 mit laufendem websrv (Homebrew Launcher).
 
-1. Fertigen Ordner `GameOfRobot/` aus einem Release nehmen oder selbst bauen
-   (siehe unten).
+1. Unter [Releases](https://github.com/ElRatto/robot_ps5/releases) die
+   neueste `GameOfRobot-ps5-*.zip` laden und entpacken. Darin steckt der
+   Ordner `GameOfRobot/` mit fertiger `eboot.elf` und Symbol. Oder selbst
+   bauen (siehe unten).
 2. Deine `GameOfRobot.exe` in diesen Ordner legen, neben `eboot.elf`.
 3. Den Ordner nach `/data/homebrew/GameOfRobot/` kopieren (FTP, ps5upload …)
    oder nach `/homebrew/GameOfRobot/` auf einem USB-Stick.
