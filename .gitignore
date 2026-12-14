@@ -1,0 +1,7 @@
+# Spieldateien gehoeren nicht ins Repo
+*.exe
+/original/
+# Build-Ausgaben und Spielstaende
+/build/
+/vcpkg_installed/
+__pycache__/

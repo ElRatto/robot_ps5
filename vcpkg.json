@@ -1,0 +1,9 @@
+{
+  "name": "robot-ps5",
+  "version-string": "0.1",
+  "description": "Emulator fuer The Game of Robot (Windows-Build; PS5 nutzt SDL2 aus dem ps5-payload-sdk)",
+  "dependencies": [
+    "sdl2"
+  ],
+  "builtin-baseline": "d07e37a8b507a250a09696253b41e1a82df0240e"
+}
