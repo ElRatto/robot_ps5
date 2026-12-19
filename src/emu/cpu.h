@@ -74,6 +74,8 @@ extern uint32_t *cpu_prof;
 extern uint32_t cpu_ftol_addr;
 /* Adresse, an der cpu_run mit CPU_STOP_HOOK anhaelt (0 = keine), siehe hle.c */
 extern uint32_t cpu_hook_addr;
+/* zweiter Haken (Bitmap-Blit), unabhaengig vom Synthesizer */
+extern uint32_t cpu_hook_addr2;
 uint32_t cpu_get_flags(Cpu *c);
 void cpu_set_flags(Cpu *c, uint32_t f);
 

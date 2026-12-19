@@ -400,10 +400,11 @@ static void run(Thread *t)
             if (!hle_run(t)) {
                 /* Annahmen verletzt: diesen Befehl normal ausfuehren (unter dem
                  * Staffelstab laeuft nur dieser Thread) */
-                uint32_t h = cpu_hook_addr;
-                cpu_hook_addr = 0;
+                uint32_t h = cpu_hook_addr, h2 = cpu_hook_addr2;
+                cpu_hook_addr = cpu_hook_addr2 = 0;
                 cpu_run(&t->cpu, 1);
                 cpu_hook_addr = h;
+                cpu_hook_addr2 = h2;
             }
             continue;
         }

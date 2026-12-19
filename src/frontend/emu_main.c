@@ -206,11 +206,16 @@ static void key_event(int vk, int down, int repeat)
 /* Eingabe-Weiche: F11 (Controller L3/R3) oeffnet den Trainer; solange er
  * offen ist, gehen gedrueckte Tasten an ihn, losgelassene weiter ans Spiel
  * (damit keine Taste haengen bleibt). */
+static void snapshot(void);
 static void input_vk(int vk, int down, int repeat)
 {
     if (!vk) return;
     if (vk == 0x7A) {
         if (down && !repeat) trainer_toggle(&emu);
+        return;
+    }
+    if (vk == 0x76 && !trainer_is_open() && !osk_is_open()) {   /* F7: Foto zum Raum */
+        if (down && !repeat) snapshot();
         return;
     }
     if (vk == 0x78) {                   /* F9 (Touchpad): Karte */
@@ -249,7 +254,8 @@ static void input_vk(int vk, int down, int repeat)
 /* Controller -> Tasten des Originals:
  * Steuerkreuz/linker Stick = Pfeile, Kreuz = Enter (Rucksack/OK),
  * Kreis und Options = Esc (Text zu, Spielmenue), L3+Dreieck = F1 (Hilfe),
- * L3+L1/L3+R1 = Bild hoch/runter, Create = Tab, L3+Options = Pause,
+ * L3+L1/L3+R1 = Bild hoch/runter, Create = Tab, L3+Kreis = Pause
+ * (L3+Options belegt der Homebrew-Launcher),
  * Touchpad = Karte (F9).
  * Sonderfunktionen (pad_button, pad_trigger): L3+R3 Cheat-Menue,
  * R2/L2 Spieltempo schnell/normal (Alt+8/Alt+5), L3+R2/L3+L2 schnell
@@ -291,6 +297,16 @@ static void osd(const char *msg)
 {
     snprintf(emu.qs_msg, sizeof emu.qs_msg, "%s", msg);
     emu.qs_msg_until = SDL_GetTicks() + 1500;
+}
+
+/* L3+Viereck / F7: Bildschirmfoto dem Raum zuordnen (Notizen abheften) */
+static void snapshot(void)
+{
+    char t[64];
+    int room = 0, k = map_snapshot(&emu, &room);
+    if (k > 0) snprintf(t, sizeof t, "Bild %d zu Raum %d gelegt", k, room);
+    else snprintf(t, sizeof t, k < 0 ? "Kein Spiel" : "Bild nicht gespeichert");
+    osd(t);
 }
 
 /* Spieltempo wie Alt+5 (normal) / Alt+8 (schnell). Alt bleibt kurz
@@ -728,7 +744,7 @@ static void pad_button(int button, int down)
         }
         if (down) letter_macro();
         return;
-    case SDL_CONTROLLER_BUTTON_START:   /* Options: Esc, L3+Options Pause */
+    case SDL_CONTROLLER_BUTTON_B:       /* Kreis: Esc, L3+Kreis Pause */
         if (pad_l3 && !trainer_is_open() && !osk_is_open()) {
             input_vk(0x13, down, 0);
             return;
@@ -740,7 +756,10 @@ static void pad_button(int button, int down)
             input_vk(0x08, down, 0);
             return;
         }
-        if (trainer_is_open()) return;
+        if (trainer_is_open() || pad_l3) {  /* Karte: Bilder; L3+Viereck: Foto */
+            input_vk(0x76, down, 0);
+            return;
+        }
         cursor_until = SDL_GetTicks() + 4000;
         mouse_to((int)cur_x, (int)cur_y, down ? 1 : 0);
         return;

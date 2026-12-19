@@ -58,8 +58,9 @@ build\robot_emu.exe GameOfRobot.exe --data emu_data
 | L3+Dreieck | F1 | Hilfe |
 | L3+L1 / L3+R1 | Bild hoch / runter | |
 | L3+Kreuz | – | Texteingabe (Systemtastatur) |
-| Touchpad | F9 | Karte der besuchten Räume |
-| Create / L3+Options | Tab / Pause | |
+| Touchpad | F9 | Karte der besuchten Räume (dort Dreieck: in den Raum teleportieren, Viereck: Fotos ansehen) |
+| L3+Viereck | F7 | Foto des Bildschirms (z. B. einer Notiz) zum aktuellen Raum legen |
+| Create / L3+Kreis | Tab / Pause | |
 | – | F12 | Bild gestreckt / Original |
 
 ## Bauen

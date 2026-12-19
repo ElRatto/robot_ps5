@@ -865,7 +865,7 @@ static int step(Cpu *c);
 
 uint32_t *cpu_prof;
 uint32_t cpu_ftol_addr;
-uint32_t cpu_hook_addr;
+uint32_t cpu_hook_addr, cpu_hook_addr2;
 
 /* __ftol: ST0 abschneidend nach EDX:EAX, ST0 entfernen, ret. Das Original
  * setzt dafuer kurz das Steuerwort um (fstcw/fldcw/fistp/fldcw/leave);
@@ -888,7 +888,7 @@ int cpu_run(Cpu *c, uint32_t budget)
             c->stop = c->eip == CPU_RETURN_MAGIC ? CPU_STOP_RETURN : CPU_STOP_THUNK;
             break;
         }
-        if (c->eip == cpu_hook_addr && cpu_hook_addr) {
+        if ((c->eip == cpu_hook_addr && cpu_hook_addr) || (c->eip == cpu_hook_addr2 && cpu_hook_addr2)) {
             c->stop = CPU_STOP_HOOK;
             break;
         }

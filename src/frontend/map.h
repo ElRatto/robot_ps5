@@ -26,5 +26,8 @@ void map_open(Emu *e);
  * F11 (Rueckgabe 2) auch das Cheat-Menue. */
 int map_key(Emu *e, int vk);
 void map_draw(Emu *e, uint32_t *pix, int pitch, int w, int h);
+/* Bildschirmfoto (z. B. einer Notiz) dem aktuellen Raum zuordnen;
+ * liefert die Nummer des Bildes (ab 1), 0 bei Fehler, -1 ohne Spiel */
+int map_snapshot(Emu *e, int *room);
 
 #endif

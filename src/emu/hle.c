@@ -6,7 +6,13 @@
  * Schleife je Sample (0x4457F7 .. 0x445A3E) rechnen wir deshalb hier in C,
  * Schritt fuer Schritt wie der Interpreter: x87-Werte als double, Speicher-
  * operanden float, __ftol abschneidend. Sie greift nur, wenn die Codebytes
- * exakt stimmen (Pruefwert), sonst laeuft alles wie bisher im Interpreter. */
+ * exakt stimmen (Pruefwert), sonst laeuft alles wie bisher im Interpreter.
+ *
+ * Bitmap-Blit (FUN_00401F10): die innere Schleife (0x402022 .. 0x402030)
+ * kopiert jeden Bildpunkt einzeln, 6-7 Gastbefehle je Punkt; im
+ * Auswahlbildschirm sind das rund 65 % aller Gastbefehle. Sie laeuft
+ * deshalb nativ: Bytes kleiner als die Transparenzschwelle [ebp-1]
+ * kopieren, von hinten nach vorn wie das Original. */
 #include "emu.h"
 
 #include <math.h>
@@ -17,6 +23,9 @@
 #define SYN_END 0x445A3Eu               /* erster Befehl nach der Schleife */
 #define SYN_HASH 0xDF879A66u            /* FNV-1a ueber SYN_LOOP .. SYN_END */
 #define SYN_NOISE 0x443440u             /* FUN_00443440: Geraeusche je Sample (int) */
+#define BLIT_LOOP 0x402022u             /* dec ecx / mov al,[esi+ecx] / cmp al,[ebp-1] ... */
+#define BLIT_END 0x402032u              /* pop ecx nach der Schleife */
+#define BLIT_HASH 0x652872CCu           /* FNV-1a ueber BLIT_LOOP .. BLIT_END (hle_init) */
 
 static double rdf(Emu *e, uint32_t a)
 {
@@ -50,10 +59,22 @@ static int16_t clamp16(int64_t v)
     return (int16_t)x;
 }
 
+static uint32_t fnv(Emu *e, uint32_t lo, uint32_t hi)
+{
+    uint32_t h = 2166136261u, a;
+    for (a = lo; a < hi; a++) h = (h ^ e->mem[a]) * 16777619u;
+    return h;
+}
+
 void hle_init(Emu *e)
 {
     uint32_t h = 2166136261u, a;
     cpu_hook_addr = 0;
+    cpu_hook_addr2 = 0;
+    if (fnv(e, BLIT_LOOP, BLIT_END) == BLIT_HASH) {
+        cpu_hook_addr2 = BLIT_LOOP;
+        emu_log(e, "Bitmap-Blit bei %08X: nativ", BLIT_LOOP);
+    }
     if (cpu_ftol_addr != 0x4571F0u) return;
     for (a = SYN_LOOP; a < SYN_END; a++) h = (h ^ e->mem[a]) * 16777619u;
     if (h != SYN_HASH) return;
@@ -214,8 +235,31 @@ static int check_run(Thread *t)
     }
 }
 
+/* Innere Schleife des Blits. Eingang: ESI = Quelle, EDI = Ziel, ECX =
+ * Laenge (> 0), [ebp-1] = Transparenzschwelle. Ausgang wie das Original:
+ * ECX = 0, AL = letztes gelesenes Byte, weiter bei BLIT_END (die Flags
+ * ueberschreibt der Code danach, bevor er sie prueft). */
+static int blit_loop(Thread *t)
+{
+    Emu *e = t->emu;
+    Cpu *c = &t->cpu;
+    uint32_t src = c->r[ESI], dst = c->r[EDI], n = c->r[ECX], key_at = c->r[EBP] - 1;
+    uint8_t key, v = 0;
+    if (n == 0 || !cpu_ok(c, key_at, 1) || !cpu_ok(c, src, n) || !cpu_ok(c, dst, n)) return 0;
+    key = e->mem[key_at];
+    while (n--) {
+        v = e->mem[src + n];
+        if (v < key) e->mem[dst + n] = v;
+    }
+    c->r[ECX] = 0;
+    c->r[EAX] = (c->r[EAX] & ~0xFFu) | v;
+    c->eip = BLIT_END;
+    return 1;
+}
+
 int hle_run(Thread *t)
 {
+    if (t->cpu.eip == BLIT_LOOP && cpu_hook_addr2 == BLIT_LOOP) return blit_loop(t);
     if (hle_check && (chk_busy || (t->cpu.eip == SYN_LOOP && SDL_GetTicks() >= (uint32_t)hle_check)))
         return check_run(t);
     if (t->cpu.eip == SYN_LOOP) return synth_loop(t);
