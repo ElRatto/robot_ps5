@@ -322,8 +322,8 @@ static int do_load(Emu *e, Thread *self, uint8_t *buf, size_t len, const char *d
     SDL_LockMutex(e->frame_lock);
     for (i = 0; i < MAX_HANDLES; i++) {
         Handle *h = &e->handles[i];
-        if (h->fp) fclose(h->fp);
-        free(h->find_list);
+        if (h->type == OBJ_FILE && h->fp) fclose(h->fp);
+        if (h->type == OBJ_FIND) free(h->find_list);
         h->fp = NULL;
         h->find_list = NULL;
     }

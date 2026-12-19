@@ -10,9 +10,14 @@
  * Tasten: F6/F8 schnell speichern/laden, F11 Trainer, F12 Bild strecken. */
 #include "emu.h"
 #include "trainer.h"
+#include "map.h"
 
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <signal.h>
+#include <unistd.h>
+#endif
 
 #ifdef __PROSPERO__
 /* SDL2main des PS5-Ports ruft SDL_main auf und kehrt danach ins Menue zurueck */
@@ -208,6 +213,10 @@ static void input_vk(int vk, int down, int repeat)
         if (down && !repeat) trainer_toggle(&emu);
         return;
     }
+    if (vk == 0x78) {                   /* F9 (Touchpad): Karte */
+        if (down && !repeat && !osk_is_open()) trainer_map_toggle(&emu);
+        return;
+    }
     if (vk == 0x75 || vk == 0x77) {     /* F6 schnell speichern, F8 schnell laden */
         if (down && !repeat) emu_snap_request(&emu, vk == 0x75 ? 1 : 2);
         return;
@@ -240,7 +249,8 @@ static void input_vk(int vk, int down, int repeat)
 /* Controller -> Tasten des Originals:
  * Steuerkreuz/linker Stick = Pfeile, Kreuz = Enter (Rucksack/OK),
  * Kreis und Options = Esc (Text zu, Spielmenue), L3+Dreieck = F1 (Hilfe),
- * L3+L1/L3+R1 = Bild hoch/runter, Create = Tab, Touchpad = Pause.
+ * L3+L1/L3+R1 = Bild hoch/runter, Create = Tab, L3+Options = Pause,
+ * Touchpad = Karte (F9).
  * Sonderfunktionen (pad_button, pad_trigger): L3+R3 Cheat-Menue,
  * R2/L2 Spieltempo schnell/normal (Alt+8/Alt+5), L3+R2/L3+L2 schnell
  * speichern/laden, rechter Stick Mauszeiger, Viereck linker Mausklick,
@@ -257,7 +267,7 @@ static int pad_vk(int button)
     case SDL_CONTROLLER_BUTTON_B: return 0x1B;
     case SDL_CONTROLLER_BUTTON_START: return 0x1B;
     case SDL_CONTROLLER_BUTTON_BACK: return 0x09;
-    case SDL_CONTROLLER_BUTTON_TOUCHPAD: return 0x13;
+    case SDL_CONTROLLER_BUTTON_TOUCHPAD: return 0x78;
     default: return 0;
     }
 }
@@ -718,6 +728,13 @@ static void pad_button(int button, int down)
         }
         if (down) letter_macro();
         return;
+    case SDL_CONTROLLER_BUTTON_START:   /* Options: Esc, L3+Options Pause */
+        if (pad_l3 && !trainer_is_open() && !osk_is_open()) {
+            input_vk(0x13, down, 0);
+            return;
+        }
+        input_vk(0x1B, down, 0);
+        return;
     case SDL_CONTROLLER_BUTTON_X:       /* Viereck: linker Mausklick am Zeiger */
         if (osk_is_open()) {            /* in der Tastatur: loeschen */
             input_vk(0x08, down, 0);
@@ -833,6 +850,39 @@ static void save_bmp(const char *path)
     SDL_FreeSurface(s);
 }
 
+/* Absturz-Protokoll: was die Hauptschleife gerade tat und wo die
+ * Gast-Threads stehen, damit Abstuerze auf der Konsole eine Spur haben. */
+static volatile const char *main_phase = "Start";
+#ifndef _WIN32
+static void crash_handler(int sig, siginfo_t *si, void *uc)
+{
+    int i;
+    (void)uc;
+    emu_log(&emu, "ABSTURZ: Signal %d, Adresse %p, Hauptschleife: %s", sig,
+            si ? si->si_addr : NULL, (const char *)main_phase);
+    for (i = 0; i < MAX_THREADS; i++) {
+        Thread *th = emu.threads[i];
+        if (!th || th->finished) continue;
+        emu_log(&emu, "  Thread %u: EIP %08X, Tiefe %d, API %d", (unsigned)th->id,
+                (unsigned)th->cpu.eip, th->depth, th->in_api);
+    }
+    _exit(128 + sig);                   /* nicht haengen bleiben */
+}
+#endif
+static void crash_log_install(void)
+{
+#ifndef _WIN32
+    static const int sigs[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+    struct sigaction sa;
+    size_t i;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = crash_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+    for (i = 0; i < sizeof sigs / sizeof sigs[0]; i++) sigaction(sigs[i], &sa, NULL);
+#endif
+}
+
 int main(int argc, char **argv)
 {
     const char *exe = NULL, *data = "emu_data", *shot = NULL, *input = NULL;
@@ -891,6 +941,7 @@ int main(int argc, char **argv)
         return 1;
     }
     emu.trace = trace;
+    crash_log_install();
     view_load(emu.data_dir);
     emu.audio_rate = 44100;
 
@@ -913,6 +964,7 @@ int main(int argc, char **argv)
     while (!quit && !emu.exiting) {
         static int trainer_was_open;
         SDL_Event ev;
+        main_phase = "Eingabe";
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_QUIT) {
                 uint32_t h;
@@ -948,10 +1000,15 @@ int main(int argc, char **argv)
                 input_vk(vk_of(ev.key.keysym.sym), ev.type == SDL_KEYDOWN, ev.key.repeat);
             }
         }
+        main_phase = "Makros";
         trainer_tick(SDL_GetTicks());
         speed_tick();
         macro_tick();
+        main_phase = "Karte";
+        map_tick(&emu, game_busy(), SDL_GetTicks());
+        main_phase = "Texteingabe";
         text_input_tick();
+        main_phase = "Testablauf/Bild";
         {
             static uint32_t last_tick;
             uint32_t nowt = SDL_GetTicks();
@@ -973,7 +1030,7 @@ int main(int argc, char **argv)
             if (c == 'w') next_input = SDL_GetTicks() - start + (uint32_t)v;
             else if (c == 'k') { input_vk(v, 1, 0); pending_up = v; next_input = SDL_GetTicks() - start + 80; }
             else if (c == 's') {
-                char nm[64];
+                char nm[600];
                 snprintf(nm, sizeof nm, "%s/test_%d.bmp", emu.data_dir, v);
                 save_bmp(nm);
             } else if (c == 'm') {          /* Test: Datenbereich der EXE sichern */
@@ -982,6 +1039,12 @@ int main(int argc, char **argv)
                 snprintf(nm, sizeof nm, "%s/mem_%d.bin", emu.data_dir, v);
                 if ((mf = fopen(nm, "wb")) != NULL) {
                     fwrite(emu.mem + 0x400000, 1, 0x200000, mf);
+                    fclose(mf);
+                }
+                /* dazu der Anfang des Heaps (Episodenobjekt, Raumtabelle) */
+                snprintf(nm, sizeof nm, "%s/heap_%d.bin", emu.data_dir, v);
+                if ((mf = fopen(nm, "wb")) != NULL) {
+                    fwrite(emu.mem + 0x1000000, 1, 0x800000, mf);
                     fclose(mf);
                 }
             } else if (c == 'b' || c == 'n') {  /* Test: Controller-Knopf N druecken/loslassen */
@@ -1099,6 +1162,7 @@ int main(int argc, char **argv)
         fwrite(h, 1, 44, wav_fp);
         fclose(wav_fp);
     }
+    map_save_all(&emu);
     emu_shutdown(&emu);
     if (cpu_prof) {
         FILE *pf = fopen("emu_profile.bin", "wb");

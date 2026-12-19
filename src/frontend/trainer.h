@@ -14,6 +14,7 @@ int trainer_is_open(void);
 /* Trainer offen oder Meldung sichtbar: Bild jeden Durchlauf neu aufbauen */
 int trainer_overlay_active(Emu *e);
 void trainer_toggle(Emu *e);
+void trainer_map_toggle(Emu *e);
 /* Taste (VK) an das offene Menue; 1 = verbraucht */
 int trainer_key(Emu *e, int vk);
 void trainer_key_up(int vk);
@@ -21,6 +22,10 @@ void trainer_key_up(int vk);
 void trainer_tick(uint32_t ms);
 /* Zeichnet das Menue in ein ARGB-Bild (pitch in Pixeln) */
 void trainer_draw(Emu *e, uint32_t *pix, int pitch, int w, int h);
+
+/* Zeichenhilfen (8x8-Schrift des Spiels, Rechteck) fuer weitere Seiten */
+void ui_text(Emu *e, uint32_t *pix, int pitch, int w, int h, int x0, int y0, const char *s, uint32_t col);
+void ui_rect(uint32_t *pix, int pitch, int w, int h, int x0, int y0, int rw, int rh, uint32_t col, int fill);
 
 /* Laufende Episode: 0 Junior, 1..4 ROBOT I..IV, -1 unbekannt
  * (Episodenobjekt [0x51BB18], Wort +4) */

@@ -67,7 +67,7 @@ def main():
 
     # 1. Kompilieren (wie bin/prospero-clang)
     sources = sorted((ROOT / "src" / "emu").glob("*.c"))
-    sources += [ROOT / "src" / "frontend" / "emu_main.c", ROOT / "src" / "frontend" / "trainer.c"]
+    sources += [ROOT / "src" / "frontend" / n for n in ("emu_main.c", "trainer.c", "map.c")]
     cflags = ["-target", "x86_64-sie-ps5", "-fvisibility-nodllstorageclass=default",
               "-isysroot", sdk, "-isystem", sdk / "target" / "include",
               "-fno-stack-protector", "-fno-plt", "-femulated-tls",

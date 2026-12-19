@@ -6,8 +6,9 @@ Windows-Version von **The Game of Robot** (TOM Productions, 2018) aus:
 am PC und auf einer gejailbreakten PS5 als Homebrew für den
 Launcher von [ps5-payload-websrv](https://github.com/ps5-payload-dev/websrv).
 
-Dazu kommen Controller-Bedienung, ein Cheat-Menü, Schnellspeichern und ein
-paar Komfort-Makros.
+Dazu kommen Controller-Bedienung, ein Cheat-Menü, Schnellspeichern, eine
+Karte der besuchten Räume (mit Bild und Gegenständen) und ein paar
+Komfort-Makros.
 
 > **Keine Spieldaten enthalten.** Das Spiel ist urheberrechtlich geschützt
 > (© TOM Productions). Dieses Repo enthält nur eigenen Code. Du brauchst
@@ -53,11 +54,12 @@ build\robot_emu.exe GameOfRobot.exe --data emu_data
 | R1 / L1 | – | Schleuder / alle Munition ablegen |
 | R2 / L2 | Alt+8 / Alt+5 | Tempo schnell / normal |
 | L3+R2 / L3+L2 | F6 / F8 | schnell speichern / laden |
-| L3+R3 | F11 | Cheat-Menü (Leben, Gold, Gegenstände, Tempo 1..8, Teleport …) |
+| L3+R3 | F11 | Cheat-Menü (Leben, Gold, Gegenstände, Tempo 1..8, Teleport, Karte …) |
 | L3+Dreieck | F1 | Hilfe |
 | L3+L1 / L3+R1 | Bild hoch / runter | |
 | L3+Kreuz | – | Texteingabe (Systemtastatur) |
-| Create / Touchpad | Tab / Pause | |
+| Touchpad | F9 | Karte der besuchten Räume |
+| Create / L3+Options | Tab / Pause | |
 | – | F12 | Bild gestreckt / Original |
 
 ## Bauen

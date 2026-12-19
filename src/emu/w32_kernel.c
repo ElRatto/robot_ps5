@@ -682,8 +682,12 @@ API(k_CloseHandle)
     SDL_LockMutex(e->obj_lock);
     h = emu_handle(e, arg(t, 0));
     if (h) {
+        /* Zeiger leeren: Schnellladen raeumt alle Handles noch einmal auf,
+         * doppeltes fclose/free zerstoerte auf der PS5 den Heap */
         if (h->type == OBJ_FILE && h->fp) fclose(h->fp);
         if (h->type == OBJ_FIND) free(h->find_list);
+        h->fp = NULL;
+        h->find_list = NULL;
         if (h->type != OBJ_THREAD) h->type = OBJ_FREE;
     }
     SDL_UnlockMutex(e->obj_lock);
@@ -804,6 +808,7 @@ API(k_FindFirstFileA)
     SDL_UnlockMutex(e->obj_lock);
     if (!find_fill(e, h, arg(t, 1))) {
         free(list);
+        h->find_list = NULL;
         h->type = OBJ_FREE;
         t->last_error = 2;
         return INVALID;

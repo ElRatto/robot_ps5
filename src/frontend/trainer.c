@@ -13,6 +13,7 @@
  * gleichzeitig rechnet. Gezeichnet wird mit der 8x8-Schrift des Spiels
  * (0x481170, CP437) direkt in das ARGB-Bild des Frontends. */
 #include "trainer.h"
+#include "map.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -50,7 +51,7 @@ static const Item items[] = {
 };
 #define N_ITEMS ((int)(sizeof items / sizeof items[0]))
 
-enum { ROW_LIFE, ROW_GOLD, ROW_ITEM, ROW_LETTER, ROW_SPEED, ROW_JUMP, ROW_QSAVE, ROW_QLOAD, ROW_RESTART, ROW_TEXT, ROW_VIEW, ROW_KEYS, N_ROWS };
+enum { ROW_LIFE, ROW_GOLD, ROW_ITEM, ROW_LETTER, ROW_SPEED, ROW_JUMP, ROW_MAP, ROW_QSAVE, ROW_QLOAD, ROW_RESTART, ROW_TEXT, ROW_VIEW, ROW_KEYS, N_ROWS };
 
 int trainer_text_request;               /* Menue: Texteingabe gewuenscht */
 int trainer_speed_request;              /* Menue: Tempo 1..8 gewuenscht (0 = nichts) */
@@ -129,6 +130,8 @@ static uint32_t hero(Emu *e)
     return p >= 0x10000u && p < EMU_MEM_SIZE - 0x60 ? p : 0;
 }
 
+static int map_direct;                  /* Karte direkt geoeffnet (Touchpad/F9) */
+
 void trainer_toggle(Emu *e)
 {
     (void)e;
@@ -137,6 +140,23 @@ void trainer_toggle(Emu *e)
     aim = 0;
     held_vk = 0;
     status[0] = 0;
+    map_direct = 0;
+    map_close();
+}
+
+/* Touchpad/F9: Karte direkt auf und zu, ohne Umweg ueber das Cheat-Menue */
+void trainer_map_toggle(Emu *e)
+{
+    if (open_ && map_is_open()) {
+        trainer_toggle(e);
+        open_ = 0;
+        return;
+    }
+    if (!open_) trainer_toggle(e);
+    keys_page = 0;
+    aim = 0;
+    map_open(e);
+    map_direct = 1;
 }
 
 static void add_life(Emu *e)
@@ -223,6 +243,12 @@ static int is_move(int vk) { return (vk >= 0x25 && vk <= 0x28) || vk == 0x21 || 
 int trainer_key(Emu *e, int vk)
 {
     if (!open_) return 0;
+    if (map_is_open()) {
+        if (map_key(e, vk) == 2) open_ = 0;     /* F11: alles zu */
+        /* direkt geoeffnet: Esc/Kreis schliesst ganz statt ins Cheat-Menue */
+        if (!map_is_open() && map_direct) open_ = 0;
+        return 1;
+    }
     if (keys_page) {
         if (vk == 0x7A) open_ = 0;
         keys_page = 0;
@@ -266,6 +292,11 @@ int trainer_key(Emu *e, int vk)
     case 0x0D: case 0x20:
         if (row == ROW_KEYS) {
             keys_page = 1;
+            break;
+        }
+        if (row == ROW_MAP) {
+            map_open(e);
+            map_direct = 0;
             break;
         }
         if (row == ROW_TEXT) {
@@ -329,7 +360,7 @@ void trainer_tick(uint32_t ms)
     }
 }
 
-static void text(Emu *e, uint32_t *pix, int pitch, int w, int h, int x0, int y0, const char *s, uint32_t col)
+void ui_text(Emu *e, uint32_t *pix, int pitch, int w, int h, int x0, int y0, const char *s, uint32_t col)
 {
     const uint8_t *font = e->mem + FONT_VA;
     for (; *s; s++, x0 += 8) {
@@ -345,7 +376,7 @@ static void text(Emu *e, uint32_t *pix, int pitch, int w, int h, int x0, int y0,
     }
 }
 
-static void rect(uint32_t *pix, int pitch, int w, int h, int x0, int y0, int rw, int rh, uint32_t col, int fill)
+void ui_rect(uint32_t *pix, int pitch, int w, int h, int x0, int y0, int rw, int rh, uint32_t col, int fill)
 {
     int x, y;
     for (y = y0; y < y0 + rh; y++)
@@ -360,29 +391,33 @@ void trainer_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
     static const uint32_t bg = 0xFF0000AAu, fg = 0xFFFFFFFFu, hi = 0xFFFFFF55u, dim = 0xFF55FFFFu;
     char line[N_ROWS][48];
     uint32_t hp = hero(e), score;
-    int bx = 8, by = 8, bw = 8 * 38, bh = 8 * 19 + 14, i;
+    int bx = 8, by = 8, bw = 8 * 38, bh = 8 * 19 + 24, i;
     if (e->qs_msg[0] && (int32_t)(e->qs_msg_until - now) > 0) {
         int mw = 8 * ((int)strlen(e->qs_msg) + 2);
-        rect(pix, pitch, w, h, (w - mw) / 2, h / 2 - 8, mw, 16, bg, 1);
-        rect(pix, pitch, w, h, (w - mw) / 2, h / 2 - 8, mw, 16, dim, 0);
-        text(e, pix, pitch, w, h, (w - mw) / 2 + 8, h / 2 - 4, e->qs_msg, hi);
+        ui_rect(pix, pitch, w, h, (w - mw) / 2, h / 2 - 8, mw, 16, bg, 1);
+        ui_rect(pix, pitch, w, h, (w - mw) / 2, h / 2 - 8, mw, 16, dim, 0);
+        ui_text(e, pix, pitch, w, h, (w - mw) / 2 + 8, h / 2 - 4, e->qs_msg, hi);
     }
     if (!open_) return;
+    if (map_is_open()) {
+        map_draw(e, pix, pitch, w, h);
+        return;
+    }
     if (aim) {
         /* Zielcursor: blinkender Doppelrahmen auf dem Feld, Fadenkreuz-Linien
          * am Rand, Hinweiszeile unten */
         int x0 = tx * TILE_W, y0 = ty * TILE_H, on = (now / 250) & 1;
         uint32_t c1 = on ? hi : fg, c2 = 0xFF000000u;
         char s[64];
-        for (i = 0; i < w; i += 4) rect(pix, pitch, w, h, i, y0 + TILE_H / 2, 2, 1, dim, 1);
-        for (i = 0; i < h; i += 4) rect(pix, pitch, w, h, x0 + TILE_W / 2, i, 1, 2, dim, 1);
-        rect(pix, pitch, w, h, x0 - 3, y0 - 3, TILE_W + 6, TILE_H + 6, c2, 0);
-        rect(pix, pitch, w, h, x0 - 2, y0 - 2, TILE_W + 4, TILE_H + 4, c1, 0);
-        rect(pix, pitch, w, h, x0 - 1, y0 - 1, TILE_W + 2, TILE_H + 2, c1, 0);
-        rect(pix, pitch, w, h, x0, y0, TILE_W, TILE_H, c2, 0);
+        for (i = 0; i < w; i += 4) ui_rect(pix, pitch, w, h, i, y0 + TILE_H / 2, 2, 1, dim, 1);
+        for (i = 0; i < h; i += 4) ui_rect(pix, pitch, w, h, x0 + TILE_W / 2, i, 1, 2, dim, 1);
+        ui_rect(pix, pitch, w, h, x0 - 3, y0 - 3, TILE_W + 6, TILE_H + 6, c2, 0);
+        ui_rect(pix, pitch, w, h, x0 - 2, y0 - 2, TILE_W + 4, TILE_H + 4, c1, 0);
+        ui_rect(pix, pitch, w, h, x0 - 1, y0 - 1, TILE_W + 2, TILE_H + 2, c1, 0);
+        ui_rect(pix, pitch, w, h, x0, y0, TILE_W, TILE_H, c2, 0);
         snprintf(s, sizeof s, " Ziel %d/%d  Enter/X teleportieren  Esc/O zur" "\x81" "ck ", tx, ty);
-        rect(pix, pitch, w, h, 0, h - 11, w, 11, bg, 1);
-        text(e, pix, pitch, w, h, (w - 8 * (int)strlen(s)) / 2, h - 9, s, hi);
+        ui_rect(pix, pitch, w, h, 0, h - 11, w, 11, bg, 1);
+        ui_text(e, pix, pitch, w, h, (w - 8 * (int)strlen(s)) / 2, h - 9, s, hi);
         return;
     }
     if (keys_page) {
@@ -406,7 +441,8 @@ void trainer_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
             "Schnell laden   L3+L2 / F8",
             "Cheat-Men\x81      L3+R3 / F11",
             "Text eingeben   L3+Kreuz / Tastatur",
-            "Tab, Pause      Create, Touchpad",
+            "Karte           Touchpad / F9",
+            "Tab, Pause      Create, L3+Options",
             "Bild strecken   Cheat-Men\x81 / F12",
             "",
             "Spielmen\x81 (Esc): Story, Sichern, Laden ...",
@@ -416,16 +452,16 @@ void trainer_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
         };
         int n = (int)(sizeof keys / sizeof keys[0]), kw = 8 * 50, kh = 10 * n + 14;
         int kx = (w - kw) / 2, ky = (h - kh) / 2;
-        rect(pix, pitch, w, h, kx, ky, kw, kh, bg, 1);
-        rect(pix, pitch, w, h, kx, ky, kw, kh, dim, 0);
+        ui_rect(pix, pitch, w, h, kx, ky, kw, kh, bg, 1);
+        ui_rect(pix, pitch, w, h, kx, ky, kw, kh, dim, 0);
         for (i = 0; i < n; i++)
-            text(e, pix, pitch, w, h, kx + 8, ky + 8 + 10 * i, keys[i], i == 0 ? dim : i == n - 1 ? hi : fg);
+            ui_text(e, pix, pitch, w, h, kx + 8, ky + 8 + 10 * i, keys[i], i == 0 ? dim : i == n - 1 ? hi : fg);
         return;
     }
     memcpy(&score, e->mem + ADDR_SCORE, 4);
-    rect(pix, pitch, w, h, bx, by, bw, bh, bg, 1);
-    rect(pix, pitch, w, h, bx, by, bw, bh, dim, 0);
-    text(e, pix, pitch, w, h, bx + 8, by + 6, "Cheat-Men\x81 (F11 / L3+R3)", dim);
+    ui_rect(pix, pitch, w, h, bx, by, bw, bh, bg, 1);
+    ui_rect(pix, pitch, w, h, bx, by, bw, bh, dim, 0);
+    ui_text(e, pix, pitch, w, h, bx + 8, by + 6, "Cheat-Men\x81 (F11 / L3+R3)", dim);
     snprintf(line[ROW_LIFE], 48, "Leben +1       (%d)", e->mem[ADDR_LIFE]);
     snprintf(line[ROW_GOLD], 48, "Gold +10       (%d)", e->mem[ADDR_GOLD]);
     snprintf(line[ROW_ITEM], 48, "Einpacken:  < %s >", items[item].name);
@@ -439,6 +475,7 @@ void trainer_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
     snprintf(line[ROW_SPEED], 48, "Tempo:      < %d >  (5 = normal)", speed_now(e));
     if (hp) snprintf(line[ROW_JUMP], 48, "Teleport ...   (jetzt %d/%d)", e->mem[hp + 9], e->mem[hp + 10]);
     else snprintf(line[ROW_JUMP], 48, "Teleport ...   (kein Held)");
+    snprintf(line[ROW_MAP], 48, "Karte ...");
     snprintf(line[ROW_QSAVE], 48, "Schnell speichern  (F6 / L3+R2)");
     snprintf(line[ROW_QLOAD], 48, "Schnell laden      (F8 / L3+L2)");
     snprintf(line[ROW_RESTART], 48, "Neustart (Hauptmen\x81)");
@@ -446,12 +483,12 @@ void trainer_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
     snprintf(line[ROW_TEXT], 48, "Text eingeben ...  (L3+Kreuz)");
     snprintf(line[ROW_VIEW], 48, "Bild:       < %s >", view_stretch ? "gestreckt" : "Original");
     for (i = 0; i < N_ROWS; i++)
-        text(e, pix, pitch, w, h, bx + 20, by + 20 + 10 * i, line[i], i == row ? hi : fg);
-    text(e, pix, pitch, w, h, bx + 8, by + 20 + 10 * row, "\x10", hi);
+        ui_text(e, pix, pitch, w, h, bx + 20, by + 20 + 10 * i, line[i], i == row ? hi : fg);
+    ui_text(e, pix, pitch, w, h, bx + 8, by + 20 + 10 * row, "\x10", hi);
     {
         char s[48];
         snprintf(s, sizeof s, "Punkte %u  %s", (unsigned)score, status);
-        text(e, pix, pitch, w, h, bx + 8, by + bh - 14, s, dim);
+        ui_text(e, pix, pitch, w, h, bx + 8, by + bh - 14, s, dim);
     }
 }
 
@@ -541,25 +578,25 @@ void osk_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
     const int cw = 24, ch = 15;
     int bw = OSK_COLS * cw + 16, bh = OSK_ROWS * ch + 42, bx = (w - bw) / 2, by = 6, r, c;
     if (!osk_open_) return;
-    rect(pix, pitch, w, h, bx, by, bw, bh, bg, 1);
-    rect(pix, pitch, w, h, bx, by, bw, bh, dim, 0);
-    text(e, pix, pitch, w, h, bx + 8, by + 5, "Text eingeben", dim);
+    ui_rect(pix, pitch, w, h, bx, by, bw, bh, bg, 1);
+    ui_rect(pix, pitch, w, h, bx, by, bw, bh, dim, 0);
+    ui_text(e, pix, pitch, w, h, bx + 8, by + 5, "Text eingeben", dim);
     for (r = 0; r < OSK_ROWS - 1; r++)
         for (c = 0; c < OSK_COLS; c++) {
             char s[2] = {(char)osk_cp437((unsigned char)osk_chars[r][c]), 0};
             int x = bx + 8 + c * cw, y = by + 18 + r * ch, sel = r == osk_r && c == osk_c;
-            if (sel) rect(pix, pitch, w, h, x, y, cw - 2, ch - 2, hi, 1);
-            text(e, pix, pitch, w, h, x + (cw - 2 - 8) / 2, y + 3, s, sel ? bg : fg);
+            if (sel) ui_rect(pix, pitch, w, h, x, y, cw - 2, ch - 2, hi, 1);
+            ui_text(e, pix, pitch, w, h, x + (cw - 2 - 8) / 2, y + 3, s, sel ? bg : fg);
         }
     for (c = 0; c < 4; c++) {
         int x0 = bx + 8 + (c * OSK_COLS + 3) / 4 * cw, x1 = bx + 8 + ((c + 1) * OSK_COLS + 3) / 4 * cw;
         int y = by + 18 + (OSK_ROWS - 1) * ch;
         int sel = osk_r == OSK_ROWS - 1 && osk_c * 4 / OSK_COLS == c;
         int len = (int)strlen(osk_special[c]) * 8;
-        rect(pix, pitch, w, h, x0, y, x1 - x0 - 2, ch - 2, sel ? hi : dim, sel);
-        text(e, pix, pitch, w, h, x0 + (x1 - x0 - 2 - len) / 2, y + 3, osk_special[c], sel ? bg : fg);
+        ui_rect(pix, pitch, w, h, x0, y, x1 - x0 - 2, ch - 2, sel ? hi : dim, sel);
+        ui_text(e, pix, pitch, w, h, x0 + (x1 - x0 - 2 - len) / 2, y + 3, osk_special[c], sel ? bg : fg);
     }
-    text(e, pix, pitch, w, h, bx + 8, by + bh - 12,
+    ui_text(e, pix, pitch, w, h, bx + 8, by + bh - 12,
          " Taste  L\x94schen  Leer  Ende", dim);
     /* Knopfsymbole selbst gezeichnet (die Spielschrift hat kein Dreieck):
      * Kreuz, Viereck, Dreieck, Kreis, je 7x7 Pixel */
