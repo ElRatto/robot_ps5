@@ -113,6 +113,7 @@ static uint32_t note_until;
 static int busy_now;                    /* Spiel zeigt ein Fenster */
 static int confirm = -1;                /* Teleport: Raum der ersten Bestaetigung */
 static int viewing = -1, del_confirm;   /* Bildbetrachter: Nummer */
+static int view_all;                    /* alle Bilder der Episode durchschalten */
 /* geladenes Foto fuer den Betrachter */
 static int view_w, view_h, view_ep = -1, view_room = -1, view_idx = -1;
 static uint32_t view_pal[256];
@@ -593,7 +594,7 @@ void map_tick(Emu *e, int busy, uint32_t now)
 /* ---- Anzeige ---- */
 
 int map_is_open(void) { return open_; }
-void map_close(void) { open_ = 0; viewing = -1; confirm = -1; }
+void map_close(void) { open_ = 0; viewing = -1; view_all = 0; confirm = -1; }
 
 /* Bereiche (Hunderter) mit gesehenen Raeumen */
 static int areas(const uint8_t *seen, int *list)
@@ -652,6 +653,56 @@ static int step_sel(const uint8_t *seen, int from, int dx, int dy)
     return best >= 0 ? best : from;
 }
 
+/* Raeume der Episode mit Fotos, aufsteigend; liefert die Anzahl */
+static int pic_rooms(Emu *e, int ep, int *out)
+{
+    uint8_t seen[MAX_ROOM];
+    int id, n = 0;
+    seen_rooms(e, seen);
+    if (cur_ep == ep && cur_room > 0 && cur_room < MAX_ROOM) seen[cur_room] = 1;
+    for (id = 1; id < MAX_ROOM; id++)
+        if (seen[id] && pics_count(e, ep, id)) out[n++] = id;
+    return n;
+}
+
+/* Alle Bilder: Nummer des gezeigten Bildes (ab 1) und Gesamtzahl */
+static int all_pos(Emu *e, int ep, int *total)
+{
+    int rooms[MAX_ROOM], n = pic_rooms(e, ep, rooms), i, k = 0, pos = 0;
+    for (i = 0; i < n; i++) {
+        if (rooms[i] == sel) pos = k + viewing + 1;
+        k += pics_count(e, ep, rooms[i]);
+    }
+    *total = k;
+    return pos;
+}
+
+/* Alle Bilder: ein Bild weiter (dir = +1/-1), ueber Raumgrenzen, im Kreis */
+static void all_step(Emu *e, int ep, int dir)
+{
+    int rooms[MAX_ROOM], n = pic_rooms(e, ep, rooms), i;
+    if (!n) {
+        viewing = -1;
+        view_all = 0;
+        return;
+    }
+    if (sel >= 0 && viewing + dir >= 0 && viewing + dir < pics_count(e, ep, sel)) {
+        viewing += dir;
+        return;
+    }
+    for (i = 0; i < n && rooms[i] < sel; i++) {}
+    if (dir > 0) {
+        if (i < n && rooms[i] == sel) i++;
+        i %= n;
+        sel = rooms[i];
+        viewing = 0;
+    } else {
+        i = (i + n - 1) % n;
+        sel = rooms[i];
+        viewing = pics_count(e, ep, sel) - 1;
+    }
+}
+
 int map_key(Emu *e, int vk)
 {
     uint8_t seen[MAX_ROOM];
@@ -660,22 +711,31 @@ int map_key(Emu *e, int vk)
     if (viewing >= 0) {             /* Bildbetrachter */
         int ep = game_episode(e);
         n = sel >= 0 ? pics_count(e, ep, sel) : 0;
-        if (vk == 0x25 && n) viewing = (viewing + n - 1) % n;
+        if (view_all && (vk == 0x25 || vk == 0x27)) all_step(e, ep, vk == 0x27 ? 1 : -1);
+        else if (vk == 0x25 && n) viewing = (viewing + n - 1) % n;
         else if (vk == 0x27 && n) viewing = (viewing + 1) % n;
         else if (vk == 0x70) {      /* Dreieck zweimal: loeschen */
             if (del_confirm) {
                 pic_delete(e, ep, sel, viewing);
                 del_confirm = 0;
                 n = pics_count(e, ep, sel);
-                if (!n) viewing = -1;
-                else if (viewing >= n) viewing = n - 1;
+                if (viewing >= n) viewing = n - 1;
+                if (view_all && !n) {
+                    viewing = 0;            /* naechster Raum mit Bildern */
+                    all_step(e, ep, 1);
+                } else if (!n)
+                    viewing = -1;
                 return 1;
             }
             del_confirm = 1;
             return 1;
-        } else if (vk == 0x1B || vk == 0x76) viewing = -1;
-        else if (vk == 0x7A) {
+        } else if (vk == 0x1B || vk == 0x76 || (vk == 0x09 && view_all)) {
             viewing = -1;
+            view_all = 0;
+            if (sel >= 0) area = sel / 100;    /* Karte beim zuletzt gezeigten Raum */
+        } else if (vk == 0x7A) {
+            viewing = -1;
+            view_all = 0;
             open_ = 0;
             return 2;
         }
@@ -707,6 +767,18 @@ int map_key(Emu *e, int vk)
         static int turn;
         int to[8], k = sel >= 0 ? links_of(e, game_episode(e), sel, to, 8) : 0;
         if (k) sel = to[turn++ % k];
+        break;
+    }
+    case 0x09: {                    /* R2/Tab: alle Bilder der Episode */
+        int rooms[MAX_ROOM], ep = game_episode(e);
+        if (ep < 0 || !pic_rooms(e, ep, rooms)) {
+            set_note("Noch keine Bilder (L3+Viereck / F7)");
+            break;
+        }
+        sel = rooms[0];
+        viewing = 0;
+        view_all = 1;
+        del_confirm = 0;
         break;
     }
     case 0x76: {                    /* Viereck/F7: Fotos des Raums ansehen */
@@ -813,7 +885,7 @@ void map_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
     static const uint32_t nopic = 0xFF555555u;
     static const char *const names[5] = {"ROBOT Junior", "ROBOT I", "ROBOT II", "ROBOT III", "ROBOT IV"};
     uint8_t seen[MAX_ROOM];
-    char s[64];
+    char s[96];
     int ep = game_episode(e), id, minx = 9, maxx = 0, miny = 9, maxy = 0, cols, rows, cw, ch, gx, gy;
     int list[10], n_areas, k, i, gw = 372, gh = h - 60, px0 = 392;
     int cw_clip = 14 + gw, ch_clip = 26 + gh;   /* Raster nicht ueber den Rand */
@@ -848,9 +920,15 @@ void map_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
                         0xFF000000u | view_pal[view_pic[(y * view_h / dh) * view_w + x * view_w / dw]];
         }
         ui_rect(pix, pitch, w, h, 0, h - 14, w, 14, bg, 1);
-        snprintf(s, sizeof s, del_confirm ? "Raum %d Bild %d/%d  Nochmal Dreieck: l\x94schen"
-                                          : "Raum %d Bild %d/%d  Pfeile  Dreieck: l\x94schen  Kreis: zur\x81" "ck",
-                 sel, viewing + 1, n);
+        if (view_all) {
+            int total, pos = all_pos(e, ep, &total);
+            snprintf(s, sizeof s, del_confirm ? "Alle %d/%d  Raum %d (%d/%d)  Nochmal Dreieck: l\x94schen"
+                                              : "Alle %d/%d  Raum %d (%d/%d)  Pfeile  Dreieck: l\x94schen  Kreis: zur\x81" "ck",
+                     pos, total, sel, viewing + 1, n);
+        } else
+            snprintf(s, sizeof s, del_confirm ? "Raum %d Bild %d/%d  Nochmal Dreieck: l\x94schen"
+                                              : "Raum %d Bild %d/%d  Pfeile  Dreieck: l\x94schen  Kreis: zur\x81" "ck",
+                     sel, viewing + 1, n);
         ui_text(e, pix, pitch, w, h, 6, h - 11, s, del_confirm ? hi : fg);
         return;
     }
@@ -1009,7 +1087,7 @@ void map_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
     if (note[0] && SDL_GetTicks() < note_until)
         ui_text(e, pix, pitch, w, h, 12, h - 26, note, hi);
     else
-        ui_text(e, pix, pitch, w, h, 12, h - 26, "Dreieck: Teleport  Viereck: Bilder", dim);
+        ui_text(e, pix, pitch, w, h, 12, h - 26, "Dreieck: Teleport  Viereck: Bilder  R2: alle Bilder", dim);
     ui_text(e, pix, pitch, w, h, 12, h - 14,
             n_areas > 1 ? "Pfeile: Raum  L1/R1: Bereich  Kreuz: Durchgang  Esc/Kreis: zur\x81" "ck"
                         : "Pfeile: Raum  Esc/Kreis: zur\x81" "ck",

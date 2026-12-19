@@ -772,7 +772,12 @@ static void pad_button(int button, int down)
 static void pad_trigger(int right)
 {
     if (pad_l3) emu_snap_request(&emu, right ? 1 : 2);
-    else if (!trainer_is_open() && !osk_is_open()) game_speed(right);
+    else if (trainer_is_open()) {       /* R2 in der Karte: alle Bilder (wie Tab) */
+        if (right) {
+            input_vk(0x09, 1, 0);
+            input_vk(0x09, 0, 0);
+        }
+    } else if (!osk_is_open()) game_speed(right);
 }
 
 /* Rechter Stick: Zeiger mit Totzone und Beschleunigung bewegen */

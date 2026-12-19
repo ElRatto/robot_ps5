@@ -393,10 +393,13 @@ void trainer_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
     uint32_t hp = hero(e), score;
     int bx = 8, by = 8, bw = 8 * 38, bh = 8 * 19 + 24, i;
     if (e->qs_msg[0] && (int32_t)(e->qs_msg_until - now) > 0) {
-        int mw = 8 * ((int)strlen(e->qs_msg) + 2);
-        ui_rect(pix, pitch, w, h, (w - mw) / 2, h / 2 - 8, mw, 16, bg, 1);
-        ui_rect(pix, pitch, w, h, (w - mw) / 2, h / 2 - 8, mw, 16, dim, 0);
-        ui_text(e, pix, pitch, w, h, (w - mw) / 2 + 8, h / 2 - 4, e->qs_msg, hi);
+        /* Hinweis am oberen Rand (ueber der Statuszeile); steht der Held in
+         * den obersten Feldreihen, am unteren Rand, damit er sichtbar bleibt */
+        int mw = 8 * ((int)strlen(e->qs_msg) + 2), my = 0;
+        if (hp && e->mem[hp + 10] <= 2) my = h - 14;
+        ui_rect(pix, pitch, w, h, (w - mw) / 2, my, mw, 14, bg, 1);
+        ui_rect(pix, pitch, w, h, (w - mw) / 2, my, mw, 14, dim, 0);
+        ui_text(e, pix, pitch, w, h, (w - mw) / 2 + 8, my + 3, e->qs_msg, hi);
     }
     if (!open_) return;
     if (map_is_open()) {
@@ -442,7 +445,7 @@ void trainer_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
             "Cheat-Men\x81      L3+R3 / F11",
             "Text eingeben   L3+Kreuz / Tastatur",
             "Karte           Touchpad / F9",
-            "  dort: Dreieck Teleport, Viereck Bilder",
+            "  dort: Dreieck Teleport, Viereck/R2 Bilder",
             "Foto zum Raum   L3+Viereck / F7",
             "Tab, Pause      Create, L3+Kreis",
             "Bild strecken   Cheat-Men\x81 / F12",
