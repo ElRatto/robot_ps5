@@ -76,6 +76,10 @@ extern uint32_t cpu_ftol_addr;
 extern uint32_t cpu_hook_addr;
 /* zweiter Haken (Bitmap-Blit), unabhaengig vom Synthesizer */
 extern uint32_t cpu_hook_addr2;
+/* Haken an Funktionsanfaengen (0 = keiner): nur `call rel32` prueft sie, sie
+ * kosten also je Befehl nichts */
+#define CPU_CALL_HOOKS 3
+extern uint32_t cpu_call_hook[CPU_CALL_HOOKS];
 uint32_t cpu_get_flags(Cpu *c);
 void cpu_set_flags(Cpu *c, uint32_t f);
 

@@ -356,24 +356,26 @@ static void speed_tick(void)
 
 /* Texteingabe (Namen): Bildschirmtastatur der Konsole, wenn SDL eine kennt
  * (PS5: Systemdialog), sonst die eigene aus trainer.c. Der Text der
- * Systemtastatur kommt als SDL_TEXTINPUT; danach folgt Enter. Zeigt sich die
+ * Systemtastatur kommt als SDL_TEXTINPUT; danach folgt Enter. SDL auf der PS5
+ * schickt dieses Enter schon selbst (PS5_Keyboard_PumpEvents), dann kommt von
+ * hier keines mehr, sonst waeren es zwei. Zeigt sich die
  * Systemtastatur nicht innerhalb von 1,5 s, kommt die eigene. */
 static SDL_Window *main_win;
-static int sys_kbd, sys_kbd_seen, sys_kbd_text;
+static int sys_kbd, sys_kbd_seen, sys_kbd_text, sys_kbd_enter;
 static uint32_t sys_kbd_since, sys_kbd_hidden;
 
 static void text_input_start(void)
 {
     if (sys_kbd || osk_is_open()) return;
-    if (SDL_HasScreenKeyboardSupport()) {
+    if (!kbd_own && SDL_HasScreenKeyboardSupport()) {
         sys_kbd = 1;
-        sys_kbd_seen = sys_kbd_text = 0;
+        sys_kbd_seen = sys_kbd_text = sys_kbd_enter = 0;
         sys_kbd_hidden = 0;
         sys_kbd_since = SDL_GetTicks();
         SDL_StartTextInput();
         emu_log(&emu, "Texteingabe: Systemtastatur");
     } else {
-        osk_open();
+        osk_open(&emu);
     }
 }
 
@@ -399,11 +401,13 @@ static void text_input_tick(void)
     SDL_StopTextInput();
     sys_kbd = 0;
     if (sys_kbd_text) {
-        key_event(0x0D, 1, 0);
-        key_event(0x0D, 0, 0);
+        if (!sys_kbd_enter) {
+            key_event(0x0D, 1, 0);
+            key_event(0x0D, 0, 0);
+        }
     } else if (!sys_kbd_seen) {
         emu_log(&emu, "Texteingabe: Systemtastatur erschien nicht, eigene Tastatur");
-        osk_open();
+        osk_open(&emu);
     }
 }
 
@@ -927,6 +931,7 @@ int main(int argc, char **argv)
             if (wav_fp) fseek(wav_fp, 44, SEEK_SET);
         }
         else if (!strcmp(argv[i], "--hle-check") && i + 1 < argc) hle_check = atoi(argv[++i]) > 0 ? atoi(argv[i]) : 1;
+        else if (!strcmp(argv[i], "--light-check") && i + 1 < argc) light_check_on = atoi(argv[++i]) > 0 ? atoi(argv[i]) : 1;
         else if (!strcmp(argv[i], "--profile")) cpu_prof = (uint32_t *)calloc(0x70000, 4);
         else exe = argv[i];
     }
@@ -1021,6 +1026,8 @@ int main(int argc, char **argv)
                     sys_kbd_text = 1;
                 }
             } else if (ev.type == SDL_KEYDOWN || ev.type == SDL_KEYUP) {
+                if (sys_kbd && ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_RETURN)
+                    sys_kbd_enter = 1;
                 input_vk(vk_of(ev.key.keysym.sym), ev.type == SDL_KEYDOWN, ev.key.repeat);
             }
         }

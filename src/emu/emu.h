@@ -213,6 +213,7 @@ void emu_baton_unlock(Emu *e);
 /* hle.c: native Nachbildung heisser Spielfunktionen */
 void hle_init(Emu *e);
 int hle_run(Thread *t);
+extern int light_check_on;
 extern int hle_check;
 void emu_signal(Emu *e);                    /* obj_gen++ und wecken; obj_lock gehalten */
 uint32_t emu_call(Thread *t, uint32_t addr, int nargs, const uint32_t *args);

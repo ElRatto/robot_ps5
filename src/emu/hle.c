@@ -12,7 +12,13 @@
  * kopiert jeden Bildpunkt einzeln, 6-7 Gastbefehle je Punkt; im
  * Auswahlbildschirm sind das rund 65 % aller Gastbefehle. Sie laeuft
  * deshalb nativ: Bytes kleiner als die Transparenzschwelle [ebp-1]
- * kopieren, von hinten nach vorn wie das Original. */
+ * kopieren, von hinten nach vorn wie das Original.
+ *
+ * Beleuchtung dunkler Raeume: bei jedem Schritt des Helden zeichnet das Spiel
+ * alle Lichtkreise neu (FUN_004296C0, je Randpunkt eine bitweise Wurzel) und
+ * setzt die Bildteile neu zusammen (FUN_00429F50, FUN_0042A100). Mit mehreren
+ * Lampen lief der Held dadurch auf der PS5 sichtbar langsamer. Diese drei
+ * Funktionen laufen ganz nativ, angehalten wird nur beim Aufruf. */
 #include "emu.h"
 
 #include <math.h>
@@ -26,6 +32,10 @@
 #define BLIT_LOOP 0x402022u             /* dec ecx / mov al,[esi+ecx] / cmp al,[ebp-1] ... */
 #define BLIT_END 0x402032u              /* pop ecx nach der Schleife */
 #define BLIT_HASH 0x652872CCu           /* FNV-1a ueber BLIT_LOOP .. BLIT_END (hle_init) */
+
+#define LIGHT_FN 0x4296C0u              /* Lichtkreis in den Helligkeitspuffer */
+#define PLANES_FN 0x429F50u             /* 4 Bitebenen des Raumbilds ausschneiden */
+#define PIXELS_FN 0x42A100u             /* Bitebenen + Helligkeit -> Bildpunkte */
 
 static double rdf(Emu *e, uint32_t a)
 {
@@ -75,6 +85,14 @@ void hle_init(Emu *e)
         cpu_hook_addr2 = BLIT_LOOP;
         emu_log(e, "Bitmap-Blit bei %08X: nativ", BLIT_LOOP);
     }
+    cpu_call_hook[0] = cpu_call_hook[1] = cpu_call_hook[2] = 0;
+    if (fnv(e, LIGHT_FN, 0x42999Fu) == 0x0FA5F492u && fnv(e, 0x429690u, 0x4296BAu) == 0x244780B0u &&
+        fnv(e, 0x42B060u, 0x42B0ACu) == 0xD4C5E9C2u)
+        cpu_call_hook[0] = LIGHT_FN;
+    if (fnv(e, PLANES_FN, 0x429FCCu) == 0xB072A8FBu) cpu_call_hook[1] = PLANES_FN;
+    if (fnv(e, PIXELS_FN, 0x42A234u) == 0xE9AC072Du) cpu_call_hook[2] = PIXELS_FN;
+    emu_log(e, "Beleuchtung: %d von 3 Funktionen nativ",
+            !!cpu_call_hook[0] + !!cpu_call_hook[1] + !!cpu_call_hook[2]);
     if (cpu_ftol_addr != 0x4571F0u) return;
     for (a = SYN_LOOP; a < SYN_END; a++) h = (h ^ e->mem[a]) * 16777619u;
     if (h != SYN_HASH) return;
@@ -165,6 +183,7 @@ static int synth_loop(Thread *t)
 /* Pruefmodus (--hle-check ms, ab diesem Zeitpunkt): jede Schleife erst nativ, dann im Interpreter
  * rechnen und Speicher/Register vergleichen. Nur zum Testen. */
 int hle_check;
+int light_check_on;                     /* --light-check ms: ebenso fuer die Beleuchtung */
 #define CHK_LO 0x00010000u
 #define CHK_HI 0x03000000u              /* Abbild und vordere Halde */
 #define CHK_STK 0x8000u                 /* Stack um ESP */
@@ -257,8 +276,188 @@ static int blit_loop(Thread *t)
     return 1;
 }
 
+/* ---- Beleuchtung (cdecl, ohne Rueckgabewert) ---- */
+
+static uint32_t farg(Thread *t, int n) { return g_rd32(t->emu, t->cpu.r[ESP] + 4u * (uint32_t)n); }
+
+static void fn_return(Thread *t)
+{
+    Cpu *c = &t->cpu;
+    c->eip = g_rd32(t->emu, c->r[ESP]);
+    c->r[ESP] += 4;
+}
+
+/* FUN_0042B060: abgerundete Wurzel (Argument hier immer >= 0 und klein) */
+static int32_t isqrt(int32_t v) { return v > 0 ? (int32_t)sqrt((double)v) : 0; }
+
+/* FUN_00429690: dst = min(dst, src), dst im Gast */
+static void light_row(Emu *e, uint32_t dst, const uint8_t *src, int32_t n)
+{
+    uint8_t *d = e->mem + dst;
+    int32_t i;
+    for (i = 0; i < n; i++)
+        if (src[i] < d[i]) d[i] = src[i];
+}
+
+/* FUN_004296C0(Puffer, Zeilenlaenge, x, y, Radius, Kern in %, Helligkeits-
+ * tabelle, Stufen): Kreis, im Kern Tabelle[aussen .. innen], Rand mit
+ * Fehlerverteilung. Rechnet erst alles durch, was die Annahmen prueft. */
+static int light_circle(Thread *t)
+{
+    Emu *e = t->emu;
+    Cpu *c = &t->cpu;
+    uint32_t buf = farg(t, 1), pitch = farg(t, 2), tab = farg(t, 7), div = g_rd32(e, 0x474DA4u), step, slope, up, down;
+    int32_t x = (int32_t)farg(t, 3), y = (int32_t)farg(t, 4), rows = (int32_t)farg(t, 5), levels = (int32_t)farg(t, 8);
+    int32_t r, inner, outer2, inner2, err[201], carry = x, k, fy = 0, yu = y, yd = y;
+    uint8_t line[2 * 201 + 1], *mid = line + 201;
+    if (div == 0) return 0;
+    step = (g_rd32(e, 0x474DA8u) << 16) / div;
+    r = (int32_t)(step * (uint32_t)rows) >> 16;
+    if (r < 0 || r > 200) return 0;     /* passt nicht in die Felder des Originals */
+    inner = (int32_t)((uint32_t)r * farg(t, 6) / 100u);
+    if (inner == r || inner < 0 || inner > 0x7FFF || levels < 1 || levels > 256 || !cpu_ok(c, tab, (uint32_t)levels)) return 0;
+    if (pitch > 4096 || x < -1000 || x > 2000 || y < -1000 || y > 2000 || !cpu_ok(c, buf, 348u * pitch + 640u)) return 0;
+    outer2 = r * r;
+    inner2 = inner * inner;
+    slope = ((uint32_t)(levels - 1) << 16) / (uint32_t)(r - inner);
+    memset(line, e->mem[tab + (uint32_t)levels - 1], sizeof line);
+    for (k = 0; k < 201; k++) err[k] = 0x8000;
+    up = down = buf + pitch * (uint32_t)y + (uint32_t)x;
+    for (k = 0; k < rows; k++) {
+        int32_t dy = fy >> 16, dy2 = dy * dy, n = isqrt(outer2 - dy2), left = n - 1, right = n, i;
+        if (n != 0 && x - left < 640 && x + n >= 0) {
+            if (x - left < 0) left = x;
+            if (x + n > 640) right = 640 - x;
+            i = 0;
+            if (inner2 - dy2 > 0) {
+                i = isqrt(inner2 - dy2);
+                carry = 0;
+            }
+            for (; i < n; i++) {
+                int32_t v = (int32_t)((uint32_t)(r - isqrt(i * i + dy2)) * slope + (uint32_t)((err[i] + carry) >> 1));
+                uint32_t ta = tab + (uint32_t)(v >> 16);
+                uint8_t b = ta < EMU_MEM_SIZE ? e->mem[ta] : 0;
+                carry = v & 0xFFFF;
+                err[i] = carry;
+                mid[i] = mid[-i] = b;
+            }
+            if (yu > 0 && yu < 348) light_row(e, up - (uint32_t)left, mid - left, right + left);
+            if (yd > 0 && yd < 348) light_row(e, down - (uint32_t)left, mid - left, right + left);
+        }
+        fy += (int32_t)step;
+        yu--;
+        yd++;
+        up -= pitch;
+        down += pitch;
+    }
+    fn_return(t);
+    return 1;
+}
+
+/* FUN_00429F50(Ziel, x in Bytes, y, Breite in Bytes, Hoehe): 4 Ebenen des
+ * Raumbilds (0x4FE4F0, je 0x6CC0 Bytes, 80 je Zeile) hintereinander */
+static int light_planes(Thread *t)
+{
+    Emu *e = t->emu;
+    uint32_t dst = farg(t, 1), bx = farg(t, 2), y = farg(t, 3), w = farg(t, 4), h = farg(t, 5), p, k;
+    if (bx > 80 || y > 348 || w > 80 || h > 348 || !cpu_ok(&t->cpu, dst, 4 * w * h + 1)) return 0;
+    for (p = 0; p < 4; p++)
+        for (k = 0; k < h; k++)
+            memmove(e->mem + dst + (p * h + k) * w, e->mem + 0x4FE4F0u + p * 0x6CC0u + (y + k) * 80u + bx, w);
+    fn_return(t);
+    return 1;
+}
+
+/* FUN_0042A100(Ziel, Zeilenlaenge, Helligkeit, Zeilenlaenge, Ebenen, Breite
+ * der Ebenen, Breite in Bytes, Hoehe): Bildpunkt = Farbe (4 Bit aus den
+ * Ebenen) + Helligkeit; das Original addiert je zwei Punkte als 16 Bit. */
+static int light_pixels(Thread *t)
+{
+    Emu *e = t->emu;
+    Cpu *c = &t->cpu;
+    uint32_t dst = farg(t, 1), dp = farg(t, 2), li = farg(t, 3), lp = farg(t, 4), pl = farg(t, 5), pw = farg(t, 6),
+             w = farg(t, 7), h = farg(t, 8), size, x, y;
+    int k;
+    if (w < 1 || w > 80 || h < 1 || h > 1000 || dp > 8192 || lp > 8192 || pw < w || pw > 8192) return 0;
+    size = pw * h;
+    if (!cpu_ok(c, dst, (h - 1) * dp + 8 * w) || !cpu_ok(c, li, (h - 1) * lp + 8 * w) || !cpu_ok(c, pl, 4 * size)) return 0;
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++) {
+            const uint8_t *s = e->mem + pl + y * pw + x, *l = e->mem + li + y * lp + 8 * x;
+            uint8_t *d = e->mem + dst + y * dp + 8 * x;
+            unsigned p0 = s[0], p1 = s[size], p2 = s[2 * size], p3 = s[3 * size];
+            for (k = 0; k < 8; k += 2) {
+                int a = 7 - k, b = 6 - k;
+                unsigned v = (p0 >> a & 1) | (p1 >> a & 1) << 1 | (p2 >> a & 1) << 2 | (p3 >> a & 1) << 3 |
+                             (p0 >> b & 1) << 8 | (p1 >> b & 1) << 9 | (p2 >> b & 1) << 10 | (p3 >> b & 1) << 11;
+                v += l[k] | (unsigned)l[k + 1] << 8;
+                d[k] = (uint8_t)v;
+                d[k + 1] = (uint8_t)(v >> 8);
+            }
+        }
+    fn_return(t);
+    return 1;
+}
+
+static int light_fn(Thread *t)
+{
+    uint32_t f = t->cpu.eip;
+    return f == LIGHT_FN ? light_circle(t) : f == PLANES_FN ? light_planes(t) : light_pixels(t);
+}
+
+/* Pruefmodus wie check_run, aber in einem Zug: der Staffelstab bleibt hier */
+static int light_check(Thread *t)
+{
+    static int runs[3], bad;
+    Emu *e = t->emu;
+    Cpu *c = &t->cpu, c0 = *c, c1;
+    uint32_t f = c->eip, ret = g_rd32(e, c->r[ESP]), sp = c->r[ESP], a, hooks[CPU_CALL_HOOKS];
+    int which = f == LIGHT_FN ? 0 : f == PLANES_FN ? 1 : 2, d = 0, k;
+    if (runs[which] >= 60) return light_fn(t);
+    if (!chk_mem0) chk_mem0 = (uint8_t *)malloc(CHK_HI - CHK_LO);
+    if (!chk_mem1) chk_mem1 = (uint8_t *)malloc(CHK_HI - CHK_LO);
+    if (!chk_mem0 || !chk_mem1) return 0;
+    memcpy(chk_mem0, e->mem + CHK_LO, CHK_HI - CHK_LO);
+    if (!light_fn(t)) {
+        emu_log(e, "HLE-Pruefung: %08X nicht nativ (Annahmen)", f);
+        runs[which]++;
+        return 0;
+    }
+    memcpy(chk_mem1, e->mem + CHK_LO, CHK_HI - CHK_LO);
+    c1 = *c;
+    memcpy(e->mem + CHK_LO, chk_mem0, CHK_HI - CHK_LO);
+    *c = c0;
+    memcpy(hooks, cpu_call_hook, sizeof hooks);
+    memset(cpu_call_hook, 0, sizeof hooks);
+    while (c->eip != ret || c->r[ESP] != sp + 4) {
+        int s = cpu_run(c, 1);
+        if (s != CPU_STOP_NONE) break;
+    }
+    memcpy(cpu_call_hook, hooks, sizeof hooks);
+    for (a = CHK_LO; a < CHK_HI; a++) {
+        if (!(a & 0xFFF) && !memcmp(chk_mem1 + (a - CHK_LO), e->mem + a, 0x1000)) {
+            a += 0xFFF;
+            continue;
+        }
+        if (a >= sp - 0x1000 && a < sp + 0x24) continue;        /* Rahmen und Argumente */
+        if (chk_mem1[a - CHK_LO] != e->mem[a]) {
+            if (d++ < 4) emu_log(e, "HLE-Pruefung %08X: %08X nativ %02X, Interpreter %02X", f, a, chk_mem1[a - CHK_LO], e->mem[a]);
+        }
+    }
+    for (k = 0; k < 8; k++)
+        if (k != EAX && k != ECX && k != EDX && c1.r[k] != c->r[k]) d++;
+    if (c1.eip != c->eip) d++;
+    if (d) bad++;
+    if (++runs[which] % 10 == 0 || d)
+        emu_log(e, "HLE-Pruefung %08X: %d Laeufe, bisher %d Abweichungen (alle drei)", f, runs[which], bad);
+    return 1;
+}
+
 int hle_run(Thread *t)
 {
+    uint32_t f = t->cpu.eip;
+    if (f == LIGHT_FN || f == PLANES_FN || f == PIXELS_FN)
+        return light_check_on && SDL_GetTicks() >= (uint32_t)light_check_on ? light_check(t) : light_fn(t);
     if (t->cpu.eip == BLIT_LOOP && cpu_hook_addr2 == BLIT_LOOP) return blit_loop(t);
     if (hle_check && (chk_busy || (t->cpu.eip == SYN_LOOP && SDL_GetTicks() >= (uint32_t)hle_check)))
         return check_run(t);

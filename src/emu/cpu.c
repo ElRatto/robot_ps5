@@ -866,6 +866,7 @@ static int step(Cpu *c);
 uint32_t *cpu_prof;
 uint32_t cpu_ftol_addr;
 uint32_t cpu_hook_addr, cpu_hook_addr2;
+uint32_t cpu_call_hook[CPU_CALL_HOOKS];
 
 /* __ftol: ST0 abschneidend nach EDX:EAX, ST0 entfernen, ret. Das Original
  * setzt dafuer kurz das Steuerwort um (fstcw/fldcw/fistp/fldcw/leave);
@@ -1438,6 +1439,8 @@ static int step(Cpu *c)
         uint32_t d = fetch32(c);
         push32(c, c->eip);
         c->eip += d;
+        if ((c->eip == cpu_call_hook[0] || c->eip == cpu_call_hook[1] || c->eip == cpu_call_hook[2]) && !c->stop)
+            c->stop = CPU_STOP_HOOK;
         return 1;
     }
     case 0xE9: { uint32_t d = fetch32(c); c->eip += d; return 1; }

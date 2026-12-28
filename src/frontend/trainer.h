@@ -41,7 +41,8 @@ extern int trainer_speed_request;
 
 /* Bildschirmtastatur (eigene, falls die Konsole keine bietet) */
 int osk_is_open(void);
-void osk_open(void);
+void osk_open(Emu *e);
+extern int kbd_own;                     /* L3+Kreuz: 1 = eigene Tastatur, 0 = die der Konsole */
 /* Taste an die offene Tastatur; Rueckgabe: VK, die das Frontend druecken soll (0 = keine) */
 int osk_key(Emu *e, int vk);
 void osk_draw(Emu *e, uint32_t *pix, int pitch, int w, int h);

@@ -35,23 +35,54 @@
 #define TILE_H 12
 
 typedef struct Item {
-    const char *name;           /* CP437 */
-    uint16_t value;
+    const char *name;           /* CP437, hoechstens 17 Zeichen */
+    uint16_t value;             /* Klasse | Zustand (oder Anzahl-1) << 8 */
+    uint8_t group;              /* L1/R1 springen zur naechsten Gruppe */
 } Item;
 
-/* Werte aus der Tabelle des Trainers (geprueft fuer ROBOT Junior) */
+/* Die Klassennummern gelten in allen Episoden; angeboten wird nur, was die
+ * Ereignistabelle der laufenden Episode kennt (item_ok). Klasse 0x4C sind die
+ * Logikgatter (Zustand 0..9) und ihre Kabel (10..14), Reihenfolge nach den
+ * Sprites und Beschreibungstexten; 0x3C die dicken Kabel (Zustand 0..7). */
 static const Item items[] = {
-    {"Speicheruhr", 0x0029}, {"Schleuder", 0x0020}, {"Kugel x6", 0x0521},
-    {"Ausrufezeichen", 0x0024}, {"Lebenstrank", 0x0025}, {"Blauer Anzug", 0x0028},
-    {"Magnet", 0x001D}, {"Pille", 0x004F}, {"Lampe", 0x0138},
-    {"Schlingpflanze", 0x0D3E}, {"Platin", 0x002E}, {"S\x84ure", 0x001E},
-    {"Knoblauch", 0x001F}, {"Sichel", 0x003F}, {"Wanderschuhe", 0x0086},
-    {"Zauberstab", 0x0048}, {"Duplikator", 0x0049}, {"Amulett 1/4", 0x015E},
-    {"Amulett 2/4", 0x0C5E},
+    {"Kabel waagerecht", 0x0A4C, 0}, {"Kabel senkrecht", 0x0B4C, 0},
+    {"Kabel Ecke \xBF", 0x0C4C, 0}, {"Kabel Ecke \xD9", 0x0D4C, 0},
+    {"Kabel doppelt", 0x0E4C, 0},
+    {"Gatter ODER", 0x004C, 1}, {"Gatter UND", 0x014C, 1},
+    {"Gatter NICHTODER", 0x024C, 1}, {"Gatter NICHTUND", 0x034C, 1},
+    {"Gatter EXKL.ODER", 0x044C, 1}, {"ODER, A invert.", 0x054C, 1},
+    {"ODER, B invert.", 0x064C, 1}, {"UND, A invert.", 0x074C, 1},
+    {"UND, B invert.", 0x084C, 1}, {"Gatter NICHT", 0x094C, 1},
+    {"Dickes Kabel 1", 0x003C, 2}, {"Dickes Kabel 2", 0x013C, 2},
+    {"Dickes Kabel 3", 0x023C, 2}, {"Dickes Kabel 4", 0x033C, 2},
+    {"Dickes Kabel 5", 0x043C, 2}, {"Dickes Kabel 6", 0x053C, 2},
+    {"Dickes Kabel 7", 0x063C, 2}, {"Dickes Kabel 8", 0x073C, 2},
+    /* Schluessel: Zustand = Nummer im Spiel, Farbe = 15 - Nummer */
+    {"Schl. gelb", 0x0115, 3},
+    {"Schl. dunkelgr\x81n", 0x0215, 3},
+    {"Schl. grau", 0x0315, 3},
+    {"Schl. violett", 0x0415, 3},
+    {"Schl. dunkelrot", 0x0515, 3},
+    {"Schl. rot", 0x0615, 3},
+    {"Schl. orange", 0x0715, 3},
+    {"Schl. gr\x81n", 0x0815, 3},
+    {"Schl. hellgr\x81n", 0x0915, 3},
+    {"Schl. t\x81rkis", 0x0A15, 3},
+    {"Schl. blau", 0x0B15, 3},
+    {"Schl. hellblau", 0x0C15, 3},
+    /* ab hier aus der Tabelle des Trainers (geprueft fuer ROBOT Junior) */
+    {"Speicheruhr", 0x0029, 4}, {"Schleuder", 0x0020, 4}, {"Kugel x6", 0x0521, 4},
+    {"Ausrufezeichen", 0x0024, 4}, {"Lebenstrank", 0x0025, 4}, {"Blauer Anzug", 0x0028, 4},
+    {"Magnet", 0x001D, 4}, {"Pille", 0x004F, 4}, {"Lampe", 0x0138, 4},
+    {"Schlingpflanze", 0x0D3E, 4}, {"Platin", 0x002E, 4}, {"S\x84ure", 0x001E, 4},
+    {"Knoblauch", 0x001F, 4}, {"Sichel", 0x003F, 4}, {"Wanderschuhe", 0x0086, 4},
+    {"Zauberstab", 0x0048, 4}, {"Duplikator", 0x0049, 4}, {"Amulett 1/4", 0x015E, 4},
+    {"Amulett 2/4", 0x0C5E, 4},
+    {"Stift", 0x003D, 4}, {"Barriere", 0x0040, 4}, {"Diamant", 0x0030, 4},
 };
 #define N_ITEMS ((int)(sizeof items / sizeof items[0]))
 
-enum { ROW_LIFE, ROW_GOLD, ROW_ITEM, ROW_LETTER, ROW_SPEED, ROW_JUMP, ROW_MAP, ROW_QSAVE, ROW_QLOAD, ROW_RESTART, ROW_TEXT, ROW_VIEW, ROW_KEYS, N_ROWS };
+enum { ROW_LIFE, ROW_GOLD, ROW_ITEM, ROW_LETTER, ROW_SPEED, ROW_JUMP, ROW_MAP, ROW_QSAVE, ROW_QLOAD, ROW_RESTART, ROW_TEXT, ROW_OSK, ROW_KBD, ROW_VIEW, ROW_KEYS, N_ROWS };
 
 int trainer_text_request;               /* Menue: Texteingabe gewuenscht */
 int trainer_speed_request;              /* Menue: Tempo 1..8 gewuenscht (0 = nichts) */
@@ -85,6 +116,7 @@ static int row_ok(Emu *e, int r) { return r != ROW_LETTER || game_has_letters(e)
 static int keys_page;                   /* Tastenuebersicht offen */
 
 int view_stretch = 1;
+int kbd_own;
 static char view_path[600];
 
 void view_load(const char *data_dir)
@@ -95,17 +127,29 @@ void view_load(const char *data_dir)
     f = fopen(view_path, "r");
     if (!f) return;
     if (fscanf(f, "strecken=%d", &v) == 1) view_stretch = v != 0;
+    if (fscanf(f, " tastatur=%d", &v) == 1) kbd_own = v != 0;
     fclose(f);
+}
+
+static void view_save(void)
+{
+    FILE *f;
+    if (view_path[0] && (f = fopen(view_path, "w")) != NULL) {
+        fprintf(f, "strecken=%d\ntastatur=%d\n", view_stretch, kbd_own);
+        fclose(f);
+    }
 }
 
 void view_toggle(void)
 {
-    FILE *f;
     view_stretch = !view_stretch;
-    if (view_path[0] && (f = fopen(view_path, "w")) != NULL) {
-        fprintf(f, "strecken=%d\n", view_stretch);
-        fclose(f);
-    }
+    view_save();
+}
+
+static void kbd_toggle(void)
+{
+    kbd_own = !kbd_own;
+    view_save();
 }
 
 static int open_, row, item, letter;
@@ -188,10 +232,66 @@ static void add_letter(Emu *e)
     snprintf(status, sizeof status, "Buchstabe %c: %u", 'A' + letter, (unsigned)n);
 }
 
+/* Kennt die laufende Episode den Gegenstand? Ereignistabelle: Zeiger bei
+ * Episode +0x1CC, 128 Eintraege zu 12 Bytes, erstes Byte = Klasse */
+static int item_ok(Emu *e, int k)
+{
+    uint32_t p, t;
+    if (game_episode(e) < 0) return 0;
+    memcpy(&p, e->mem + 0x51BB18u, 4);
+    if (p > EMU_MEM_SIZE - 0x1D0) return 0;
+    memcpy(&t, e->mem + p + 0x1CC, 4);
+    if (t < 0x10000u || t > EMU_MEM_SIZE - 128 * 12) return 0;
+    for (p = 0; p < 128; p++)
+        if (e->mem[t + 12 * p] == (items[k].value & 0xFF)) return 1;
+    return 0;
+}
+
+/* Auswahl weiterschieben (dir +1/-1), group: bis zur naechsten Gruppe */
+static void item_step(Emu *e, int dir, int group)
+{
+    int from = items[item].group, k = item, n;
+    for (n = 0; n < N_ITEMS; n++) {
+        k = (k + dir + N_ITEMS) % N_ITEMS;
+        if (!item_ok(e, k) || (group && items[k].group == from)) continue;
+        if (group && dir < 0) {         /* rueckwaerts: an den Anfang der Gruppe */
+            int j;
+            for (j = 0; j < k; j++)
+                if (items[j].group == items[k].group && item_ok(e, j)) k = j;
+        }
+        item = k;
+        return;
+    }
+}
+
+/* Plaetze des Rucksacks: feste Groesse je Episode (0x4FE0C0, setzt nur der
+ * Konstruktor der Episode); dahinter sieht das Spiel nichts mehr */
+static int inv_slots(Emu *e)
+{
+    uint16_t n;
+    memcpy(&n, e->mem + ADDR_INV - 2, 2);
+    return n < INV_SLOTS ? n : INV_SLOTS;
+}
+
+static int item_count(Emu *e)
+{
+    int i, n = 0;
+    for (i = 0; i < inv_slots(e); i++) {
+        uint16_t v;
+        memcpy(&v, e->mem + ADDR_INV + 2 * (uint32_t)i, 2);
+        if (v == items[item].value) n++;
+    }
+    return n;
+}
+
 static void add_item(Emu *e)
 {
-    int i;
-    for (i = 0; i < INV_SLOTS; i++) {
+    int i, n = inv_slots(e);
+    if (!item_ok(e, item)) {
+        snprintf(status, sizeof status, "gibt es hier nicht");
+        return;
+    }
+    for (i = 0; i < n; i++) {
         uint8_t *p = e->mem + ADDR_INV + 2 * (uint32_t)i;
         if (p[0] == 0 && p[1] == 0) {
             p[0] = (uint8_t)items[item].value;
@@ -199,7 +299,7 @@ static void add_item(Emu *e)
             break;
         }
     }
-    snprintf(status, sizeof status, i < INV_SLOTS ? "eingepackt" : "Rucksack voll");
+    snprintf(status, sizeof status, i < n ? "eingepackt" : "Rucksack voll");
 }
 
 /* Held auf das Zielfeld setzen: Feld (+9/+0x0A) und Pixel (+0x1C/+0x20) */
@@ -281,13 +381,20 @@ int trainer_key(Emu *e, int vk)
         do row = (row + 1) % N_ROWS; while (!row_ok(e, row));
         break;
     case 0x25: case 0x27:
-        if (row == ROW_ITEM) item = (item + (vk == 0x25 ? N_ITEMS - 1 : 1)) % N_ITEMS;
+        if (row == ROW_ITEM) item_step(e, vk == 0x25 ? -1 : 1, 0);
         if (row == ROW_LETTER && game_has_letters(e)) letter = (letter + (vk == 0x25 ? 25 : 1)) % 26;
         if (row == ROW_SPEED) {
             int v = speed_now(e) + (vk == 0x25 ? -1 : 1);
             if (v >= 1 && v <= 8) trainer_speed_request = v;
         }
         if (row == ROW_VIEW) view_toggle();
+        if (row == ROW_KBD) kbd_toggle();
+        break;
+    case 0x21: case 0x22:               /* L1/R1: naechste Gruppe */
+        if (row == ROW_ITEM) {
+            item_step(e, vk == 0x21 ? -1 : 1, 1);
+            status[0] = 0;
+        }
         break;
     case 0x0D: case 0x20:
         if (row == ROW_KEYS) {
@@ -302,6 +409,14 @@ int trainer_key(Emu *e, int vk)
         if (row == ROW_TEXT) {
             trainer_text_request = 1;
             open_ = 0;
+            break;
+        }
+        if (row == ROW_OSK) {           /* immer die eigene; Enter nur auf Wunsch */
+            osk_open(e);
+            break;
+        }
+        if (row == ROW_KBD) {
+            kbd_toggle();
             break;
         }
         if (row == ROW_QSAVE || row == ROW_QLOAD || row == ROW_RESTART) {
@@ -391,7 +506,7 @@ void trainer_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
     static const uint32_t bg = 0xFF0000AAu, fg = 0xFFFFFFFFu, hi = 0xFFFFFF55u, dim = 0xFF55FFFFu;
     char line[N_ROWS][48];
     uint32_t hp = hero(e), score;
-    int bx = 8, by = 8, bw = 8 * 38, bh = 8 * 19 + 24, i;
+    int bx = 8, by = 8, bw = 8 * 40, bh = 8 * 19 + 44, i;
     if (e->qs_msg[0] && (int32_t)(e->qs_msg_until - now) > 0) {
         /* Hinweis am oberen Rand (ueber der Statuszeile); steht der Held in
          * den obersten Feldreihen, am unteren Rand, damit er sichtbar bleibt */
@@ -469,7 +584,9 @@ void trainer_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
     ui_text(e, pix, pitch, w, h, bx + 8, by + 6, "Cheat-Men\x81 (F11 / L3+R3)", dim);
     snprintf(line[ROW_LIFE], 48, "Leben +1       (%d)", e->mem[ADDR_LIFE]);
     snprintf(line[ROW_GOLD], 48, "Gold +10       (%d)", e->mem[ADDR_GOLD]);
-    snprintf(line[ROW_ITEM], 48, "Einpacken:  < %s >", items[item].name);
+    if (!item_ok(e, item)) item_step(e, 1, 0);
+    if (item_ok(e, item)) snprintf(line[ROW_ITEM], 48, "Einpacken: < %s > (%d)", items[item].name, item_count(e));
+    else snprintf(line[ROW_ITEM], 48, "Einpacken: erst im Spiel");
     if (!game_has_letters(e)) {
         snprintf(line[ROW_LETTER], 48, "Buchstaben: nur ROBOT I und II");
     } else {
@@ -486,13 +603,16 @@ void trainer_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
     snprintf(line[ROW_RESTART], 48, "Neustart (Hauptmen\x81)");
     snprintf(line[ROW_KEYS], 48, "Tastenbelegung ...");
     snprintf(line[ROW_TEXT], 48, "Text eingeben ...  (L3+Kreuz)");
+    snprintf(line[ROW_OSK], 48, "Eigene Tastatur ...");
+    snprintf(line[ROW_KBD], 48, "L3+Kreuz:   < %s >", kbd_own ? "eigene Tastatur" : "PS5-Tastatur");
     snprintf(line[ROW_VIEW], 48, "Bild:       < %s >", view_stretch ? "gestreckt" : "Original");
     for (i = 0; i < N_ROWS; i++)
         ui_text(e, pix, pitch, w, h, bx + 20, by + 20 + 10 * i, line[i], i == row ? hi : fg);
     ui_text(e, pix, pitch, w, h, bx + 8, by + 20 + 10 * row, "\x10", hi);
     {
         char s[48];
-        snprintf(s, sizeof s, "Punkte %u  %s", (unsigned)score, status);
+        snprintf(s, sizeof s, "Punkte %u  %s", (unsigned)score,
+                 row == ROW_ITEM && !status[0] ? "L1/R1: andere Sorte" : status);
         ui_text(e, pix, pitch, w, h, bx + 8, by + bh - 14, s, dim);
     }
 }
@@ -514,8 +634,9 @@ static int osk_r, osk_c;
 
 int osk_is_open(void) { return osk_open_; }
 
-void osk_open(void)
+void osk_open(Emu *e)
 {
+    emu_log(e, "Eigene Tastatur: offen (%u ms)", (unsigned)now);
     open_ = 0;
     osk_open_ = 1;
     held_vk = 0;
@@ -548,6 +669,14 @@ static void osk_send(Emu *e, unsigned char c)
         u[1] = (char)(0x80 | (c & 0x3F));
     }
     user_text(e, u);
+    emu_log(e, "Eigene Tastatur: Zeichen %02X geschickt (%u ms)", c, (unsigned)now);
+}
+
+static int osk_close(Emu *e, int vk)
+{
+    osk_open_ = 0;
+    emu_log(e, "Eigene Tastatur: zu, %s (%u ms)", vk ? "mit Enter" : "ohne Enter", (unsigned)now);
+    return vk;
 }
 
 int osk_key(Emu *e, int vk)
@@ -559,7 +688,7 @@ int osk_key(Emu *e, int vk)
         return 0;
     }
     switch (vk) {
-    case 0x1B: case 0x7A: osk_open_ = 0; return 0;     /* Kreis/Esc: zu */
+    case 0x1B: case 0x7A: return osk_close(e, 0);     /* Kreis/Esc: zu */
     case 0x08: return 0x08;                             /* Viereck: loeschen */
     case 0x70: osk_send(e, ' '); return 0;              /* Dreieck: Leerzeichen */
     case 0x0D:                                          /* Kreuz: Taste */
@@ -570,8 +699,8 @@ int osk_key(Emu *e, int vk)
         switch (osk_c * 4 / OSK_COLS) {
         case 0: osk_send(e, ' '); return 0;
         case 1: return 0x08;
-        case 2: osk_open_ = 0; return 0x0D;
-        default: osk_open_ = 0; return 0;
+        case 2: return osk_close(e, 0x0D);
+        default: return osk_close(e, 0);
         }
     default: return 0;
     }
