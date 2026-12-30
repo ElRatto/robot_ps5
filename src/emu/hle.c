@@ -76,6 +76,133 @@ static uint32_t fnv(Emu *e, uint32_t lo, uint32_t hi)
     return h;
 }
 
+/* ---- Doppelte Figur beim Raumwechsel ----
+ *
+ * Fehler im Original: beim Raumwechsel (FUN_004391E0) malt das Spiel den
+ * Helden sofort an der neuen Stelle ins alte Bild; der alte Held verschwindet
+ * erst, wenn die Ueberblendung (FUN_00401880, sechs Arten) dort ankommt. Wir
+ * aendern nur das angezeigte Bild: solange die Stelle noch nicht ueberblendet
+ * ist, steht dort der Boden, wie er vorher ohne Held aussah. */
+#define FADE_FN 0x401880u
+#define FADE_END 0x401A50u
+#define FADE_HASH 0xC468039Au
+#define GAME_BITS 0x487528u             /* Bildpuffer des Spiels, 640 breit */
+#define GAME_H 348
+#define CELLS_X 40
+#define CELLS_Y 29
+
+static struct {
+    int on;                             /* EXE passt */
+    int have_hero, hx, hy, hw, hh;      /* Held im letzten normalen Bild */
+    uint16_t hcell;                     /* Kachel unter ihm */
+    uint16_t room;
+    uint8_t clean[640 * GAME_H];        /* Raum ohne Held */
+    uint8_t valid[CELLS_X * CELLS_Y];
+    uint16_t cell[CELLS_X * CELLS_Y];   /* Kachel zum Zeitpunkt der Aufnahme */
+} fig;
+
+/* Hat die Ueberblendung diesen Punkt schon neu gezeichnet? */
+static int fade_done(uint32_t kind, int p, int x, int y)
+{
+    switch (kind % 6) {
+    case 1: return y < p || y >= 0x163 - p;
+    case 2: return y % 12 < p;
+    case 3: return y >= 0x15C - p;
+    case 4: return x < p;
+    case 5: return x >= 0x280 - p;
+    default: return y < p;
+    }
+}
+
+static uint16_t map_cell(Emu *e, int i) { return g_rd16(e, 0x519804u + 2u * (uint32_t)i); }
+
+/* Dauer jeder Ueberblendung ins Protokoll (Soll: 147 Schritte je Sekunde). */
+static void fade_log(Emu *e, uint32_t kind, int p)
+{
+    static uint32_t t0, k0, tlast;
+    static int frames, worst;
+    static const int step[6] = {12, 6, 1, 12, 16, 16}, full[6] = {29, 30, 12, 29, 40, 40};
+    uint32_t now = SDL_GetTicks();
+    if (kind) {
+        if (!k0) t0 = tlast = now, frames = worst = 0;
+        k0 = kind;
+        frames++;
+        if ((int)(now - tlast) > worst) worst = (int)(now - tlast);
+        tlast = now;
+    } else if (k0) {
+        emu_log(e, "Ueberblendung Art %u: %u ms, Soll %d ms, %d Bilder, laengste Pause %d ms, Schrittweite %d", k0 % 6,
+                now - t0, full[k0 % 6] * 1000 / 147, frames, worst, step[k0 % 6]);
+        k0 = 0;
+    }
+    (void)p;
+}
+
+/* Nach StretchDIBits, frame_lock gehalten: e->frame ist das neue Bild. */
+void hle_frame(Emu *e, uint32_t bits)
+{
+    uint32_t win = g_rd32(e, 0x4C5D90u), kind, hero = g_rd32(e, 0x53E9ACu);
+    int x = 0, y = 0, w = 0, h = 0, i, k, best = -1, bestd = 1 << 30, c;
+    if (!fig.on || bits != GAME_BITS || win < 0x14 || win > EMU_MEM_SIZE - 0x1000) return;
+    kind = g_rd32(e, win - 0x14 + 0x6B0);
+    fade_log(e, kind, 0);
+    if (hero && hero < EMU_MEM_SIZE - 0x100) {
+        x = (int)g_rd32(e, hero + 0x1C);
+        y = (int)g_rd32(e, hero + 0x20);
+        w = e->mem[hero + 0x0C];
+        h = e->mem[hero + 0x0D];
+        if (x < 0 || y < 0 || !w || !h || x + w > 640 || y + h > GAME_H) hero = 0;
+    } else {
+        hero = 0;
+    }
+    if (!kind) {                        /* normales Bild: Boden merken */
+        uint16_t room = g_rd16(e, 0x4FE2FCu);
+        if (room != fig.room) {
+            memset(fig.valid, 0, sizeof fig.valid);
+            fig.room = room;
+        }
+        for (i = 0; i < CELLS_X * CELLS_Y; i++) {
+            int cx = i % CELLS_X * 16, cy = i / CELLS_X * 12;
+            if (hero && cx < x + w && x < cx + 16 && cy < y + h && y < cy + 12) continue;
+            for (k = 0; k < 12; k++) memcpy(fig.clean + (cy + k) * 640 + cx, e->frame + (cy + k) * 640 + cx, 16);
+            fig.valid[i] = 1;
+            fig.cell[i] = map_cell(e, i);
+        }
+        fig.have_hero = hero && e->mem[hero + 8];
+        fig.hx = x;
+        fig.hy = y;
+        fig.hw = w;
+        fig.hh = h;
+        if (fig.have_hero) fig.hcell = map_cell(e, y / 12 * CELLS_X + x / 16);
+        return;
+    }
+    /* Ueberblendung. Gleiche Stelle (Treppe): es gibt nur eine Figur. */
+    if (!fig.have_hero || (kind & 0x200)) return;
+    if (fig.hx % 16 || fig.hy % 12 || fig.hw > 16 || fig.hh > 12) return;
+    if (hero && x < fig.hx + fig.hw && fig.hx < x + w && y < fig.hy + fig.hh && fig.hy < y + h) return;
+    c = fig.hy / 12 * CELLS_X + fig.hx / 16;
+    for (i = 0; i < CELLS_X * CELLS_Y; i++) {   /* eigenes Feld, sonst naechstes mit gleicher Kachel */
+        int dx = i % CELLS_X - c % CELLS_X, dy = i / CELLS_X - c / CELLS_X, d = dx * dx + dy * dy;
+        if (fig.valid[i] && fig.cell[i] == fig.hcell && d < bestd) {
+            best = i;
+            bestd = d;
+        }
+    }
+    if (best < 0) return;
+    k = (int)g_rd32(e, win - 0x14 + 0x6AC);
+    for (i = 0; i < 16 * 12; i++) {
+        int px = fig.hx + i % 16, py = fig.hy + i / 16;
+        if (!fade_done(kind, k, px, py))
+            e->frame[py * 640 + px] = fig.clean[(best / CELLS_X * 12 + i / 16) * 640 + best % CELLS_X * 16 + i % 16];
+    }
+}
+
+/* Schnellladen: das gemerkte Bild gehoert zu einem anderen Spielstand. */
+void hle_frame_reset(void)
+{
+    fig.have_hero = 0;
+    memset(fig.valid, 0, sizeof fig.valid);
+}
+
 void hle_init(Emu *e)
 {
     uint32_t h = 2166136261u, a;
@@ -93,6 +220,9 @@ void hle_init(Emu *e)
     if (fnv(e, PIXELS_FN, 0x42A234u) == 0xE9AC072Du) cpu_call_hook[2] = PIXELS_FN;
     emu_log(e, "Beleuchtung: %d von 3 Funktionen nativ",
             !!cpu_call_hook[0] + !!cpu_call_hook[1] + !!cpu_call_hook[2]);
+    hle_frame_reset();
+    fig.on = fnv(e, FADE_FN, FADE_END) == FADE_HASH;
+    emu_log(e, "Raumwechsel ohne doppelte Figur: %s", fig.on ? "ja" : "nein (andere EXE)");
     if (cpu_ftol_addr != 0x4571F0u) return;
     for (a = SYN_LOOP; a < SYN_END; a++) h = (h ^ e->mem[a]) * 16777619u;
     if (h != SYN_HASH) return;

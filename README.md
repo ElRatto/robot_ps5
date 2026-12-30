@@ -1,69 +1,141 @@
-# robot_ps5 – Emulator für The Game of Robot (Windows und PS5)
+# The Game of Robot auf der PS5
 
-Ein kleiner x86-Interpreter mit Nachbildung der benötigten Windows-API
-(Fenster, GDI, DirectSound, Registry …) auf SDL2. Er führt die
-Windows-Version von **The Game of Robot** (TOM Productions, 2018) aus:
-am PC und auf einer gejailbreakten PS5 als Homebrew für den
-Launcher von [ps5-payload-websrv](https://github.com/ps5-payload-dev/websrv).
+Mit diesem Programm läuft die Windows-Version von **The Game of Robot**
+(TOM Productions, 2018) auf einer gejailbreakten PS5, mit Controller statt
+Tastatur. Es läuft auch unter Windows.
 
-Dazu kommen Controller-Bedienung, ein Cheat-Menü, Schnellspeichern, eine
-Karte der besuchten Räume (mit Bild und Gegenständen) und ein paar
-Komfort-Makros.
+> **Das Spiel ist nicht dabei.** Du brauchst deine eigene `GameOfRobot.exe`
+> (Windows-Version 2018) von [tom-games.de](http://www.tom-games.de). Das
+> Spiel ist urheberrechtlich geschützt (© TOM Productions): Bitte gib die EXE
+> nicht weiter und packe sie nicht in Forks oder Releases. Dieses Projekt
+> steht in keiner Verbindung zu TOM Productions.
 
-> **Keine Spieldaten enthalten.** Das Spiel ist urheberrechtlich geschützt
-> (© TOM Productions). Dieses Repo enthält nur eigenen Code. Du brauchst
-> deine eigene `GameOfRobot.exe` (Windows-Version 2018) von
-> [tom-games.de](http://www.tom-games.de). Bitte die EXE nicht weitergeben
-> und nicht in Forks oder Releases packen.
->
-> Dieses Projekt steht in keiner Verbindung zu TOM Productions.
+**Das kommt zum Spiel dazu:**
 
-## PS5
+- **Karte** aller besuchten Räume mit Bild und Gegenständen, auch für Häuser
+  und Keller
+- **Teleport** in jeden Raum, über die Karte oder per Raumnummer
+- **Schnell speichern und laden**, jederzeit
+- **Fotos** von Notizen und Rätseln, dem Raum zugeordnet
+- **Infohefte** direkt im Spiel lesen, gleich auf der passenden Seite
+- **Cheat-Menü** mit Leben, Gold, Gegenständen und Spieltempo
 
-Voraussetzung: gejailbreakte PS5 mit laufendem websrv (Homebrew Launcher).
+## Installation auf der PS5
 
-1. Unter [Releases](https://github.com/ElRatto/robot_ps5/releases) die
-   neueste `GameOfRobot-ps5-*.zip` laden und entpacken. Darin steckt der
-   Ordner `GameOfRobot/` mit fertiger `eboot.elf` und Symbol. Oder selbst
-   bauen (siehe unten).
-2. Deine `GameOfRobot.exe` in diesen Ordner legen, neben `eboot.elf`.
-3. Den Ordner nach `/data/homebrew/GameOfRobot/` kopieren (FTP, ps5upload …)
-   oder nach `/homebrew/GameOfRobot/` auf einem USB-Stick.
-4. Im Homebrew Launcher „GameOfRobot“ starten.
+Du brauchst eine gejailbreakte PS5, auf der der Homebrew Launcher
+([websrv](https://github.com/ps5-payload-dev/websrv)) läuft.
 
-Fehlt die EXE, meldet sich das Programm mit einer Systembenachrichtigung.
-Spielstände, Einstellungen und `emu_log.txt` liegen im selben Ordner.
+1. Lade unter [Releases](https://github.com/ElRatto/robot_ps5/releases) die
+   neueste `GameOfRobot-ps5-….zip` und entpacke sie. Du bekommst den Ordner
+   `GameOfRobot`.
+2. Lege deine `GameOfRobot.exe` in diesen Ordner, direkt neben `eboot.elf`.
+3. Kopiere den ganzen Ordner auf die PS5 nach `/data/homebrew/`, zum Beispiel
+   per FTP oder ps5upload. Alternativ geht ein USB-Stick mit dem Ordner
+   `homebrew/GameOfRobot`.
+4. Starte „GameOfRobot“ im Homebrew Launcher.
 
-## Windows
+So sieht es danach auf der PS5 aus:
+
+```
+/data/homebrew/GameOfRobot/
+    eboot.elf
+    GameOfRobot.exe      <- deine eigene
+    sce_sys/icon0.png
+```
+
+**Update:** Ersetze nur die `eboot.elf`. Spielstände, Karte und Fotos liegen
+im selben Ordner und bleiben erhalten.
+
+**Es klappt nicht?** Erscheint beim Start eine Systembenachrichtigung, fehlt
+meist die `GameOfRobot.exe` neben der `eboot.elf`. Bei anderen Problemen hilft
+die Datei `emu_log.txt` im selben Ordner; häng sie am besten an, wenn du ein
+[Issue](https://github.com/ElRatto/robot_ps5/issues) aufmachst.
+
+## Steuerung
+
+„L3+…“ heißt: linken Stick gedrückt halten und die andere Taste dazu. Die
+Übersicht gibt es auch im Spiel, im Cheat-Menü.
+
+### Spielen
+
+| Controller | Tastatur | Wirkung |
+|---|---|---|
+| Steuerkreuz / linker Stick | Pfeile | laufen |
+| Kreuz | Enter | Rucksack, OK |
+| Kreis oder Options | Esc | zurück, Spielmenü |
+| rechter Stick, Viereck | Maus | Mauszeiger, Klick |
+| Dreieck | – | Buchstaben legen (ROBOT I und II) |
+| R1 / L1 | – | Schleuder / alle Munition ablegen |
+| L3+Kreuz | – | Text eingeben |
+| L3+Kreis | Pause | Pause |
+| Create | Tab | Tab-Taste des Spiels |
+| L3+Dreieck | F1 | Hilfe des Spiels |
+| L3+L1 / L3+R1 | Bild hoch / runter | blättern |
+
+### Extras
+
+| Controller | Tastatur | Wirkung |
+|---|---|---|
+| Touchpad | F9 | Karte öffnen |
+| L3+R3 | F11 | Cheat-Menü |
+| L3+R2 / L3+L2 | F6 / F8 | schnell speichern / laden |
+| R2 / L2 | Alt+8 / Alt+5 | Tempo schnell / normal |
+| L3+Viereck | F7 | Foto des Bildschirms zum aktuellen Raum |
+| – | F12 | Bild gestreckt / Originalformat |
+
+### In der Karte
+
+| Controller | Tastatur | Wirkung |
+|---|---|---|
+| Steuerkreuz | Pfeile | Raum auswählen |
+| L1 / R1 | Bild hoch / runter | Ebene wechseln: draußen, Haus, Keller |
+| Kreuz | Enter | durch eine Haustür wechseln |
+| 2× Dreieck | 2× F1 | in den gewählten Raum teleportieren |
+| L2 | Ziffern | Raumnummer eingeben und dorthin teleportieren |
+| Viereck | F7 | Fotos des Raums |
+| R2 | Tab | alle Fotos nacheinander |
+| Options | H | Infoheft beim gewählten Raum |
+
+Der Teleport per Raumnummer geht auch in Räume, in denen du noch nie warst,
+und zwar ohne Rückfrage. Speichere vorher am besten schnell ab.
+
+## Infohefte (optional)
+
+Zu ROBOT I bis IV gibt es Infohefte mit Hinweisen zu den Räumen. Du kannst
+sie in der Karte lesen. Bei ROBOT I, II und IV öffnet sich gleich die Seite
+zum gewählten Raum, bei ROBOT III das Inhaltsverzeichnis.
+
+Die Hefte sind urheberrechtlich geschützt und deshalb nicht dabei. Es gibt sie
+kostenlos auf [game-of-robot.de](https://www.game-of-robot.de/infohefte.htm).
+Ein Skript lädt sie von dort und bereitet sie für die PS5 vor. Dafür brauchst
+du einmalig einen Windows-PC mit [Python 3](https://www.python.org/downloads/)
+und [Git für Windows](https://git-scm.com/download/win).
+
+1. Lade dieses Repo herunter („Code“ → „Download ZIP“) und entpacke es.
+2. Öffne in dem entpackten Ordner ein Terminal und starte:
+
+   ```
+   py -I tools/hefte.py --laden
+   ```
+
+   Hast du die vier PDFs schon, gib stattdessen ihren Ordner an:
+   `py -I tools/hefte.py C:\Pfad\zu\den\PDFs`
+3. Kopiere den Ordner `build/hefte` (rund 100 MB) auf die PS5 nach
+   `/data/homebrew/GameOfRobot/hefte`. Unter Windows gehört er in den
+   `--data`-Ordner.
+
+## Unter Windows spielen
+
+Für Windows gibt es keinen fertigen Download, du musst das Programm selbst
+bauen (siehe unten). Danach startest du es so:
 
 ```
 build\robot_emu.exe GameOfRobot.exe --data emu_data
 ```
 
-`--data` ist der Ordner für Spielstände, Einstellungen und Protokoll.
+Im Ordner hinter `--data` landen Spielstände, Karte und Einstellungen.
 
-## Bedienung
-
-| Controller | Tastatur | Wirkung |
-|---|---|---|
-| Steuerkreuz / linker Stick | Pfeile | laufen |
-| Kreuz | Enter | Rucksack / OK |
-| Kreis, Options | Esc | zurück, Spielmenü |
-| Viereck, rechter Stick | Maus | Klick, Mauszeiger |
-| Dreieck | – | Buchstabe legen (ROBOT I und II) |
-| R1 / L1 | – | Schleuder / alle Munition ablegen |
-| R2 / L2 | Alt+8 / Alt+5 | Tempo schnell / normal |
-| L3+R2 / L3+L2 | F6 / F8 | schnell speichern / laden |
-| L3+R3 | F11 | Cheat-Menü (Leben, Gold, Gegenstände samt Kabeln, Gattern und Schlüsseln – dort L1/R1: nächste Sorte –, Tempo 1..8, Teleport, Karte …) |
-| L3+Dreieck | F1 | Hilfe |
-| L3+L1 / L3+R1 | Bild hoch / runter | |
-| L3+Kreuz | – | Texteingabe (Systemtastatur oder eigene Bildschirmtastatur, wählbar im Cheat-Menü) |
-| Touchpad | F9 | Karte der besuchten Räume (dort Dreieck: in den Raum teleportieren, Viereck: Fotos des Raums, R2 (PC: Tab): alle Fotos nacheinander, L1/R1: Bereich wechseln) |
-| L3+Viereck | F7 | Foto des Bildschirms (z. B. einer Notiz) zum aktuellen Raum legen |
-| Create / L3+Kreis | Tab / Pause | |
-| – | F12 | Bild gestreckt / Original |
-
-## Bauen
+## Selbst bauen
 
 ### Windows
 
@@ -95,14 +167,18 @@ Ergebnis: `build/ps5/GameOfRobot/` mit `eboot.elf` und
 `sce_sys/icon0.png`. Mit `--exe pfad\GameOfRobot.exe` statt `--ohne-exe`
 wird deine EXE gleich mit hineinkopiert (nur für dich selbst).
 
-## Aufbau
+## Technik
+
+Das Programm ist ein kleiner x86-Interpreter mit Nachbildung der benötigten
+Windows-API (Fenster, GDI, DirectSound, Registry …) auf SDL2. Es führt die
+originale EXE aus, die Datei selbst wird nicht verändert.
 
 - `src/emu/` – x86-Interpreter (`cpu.c`), PE-Lader und Threads (`emu.c`),
   Win32-Nachbildung (`w32_*.c`), Zustand speichern/laden (`snap.c`),
   native Nachbildung heißer Spielfunktionen: Synthesizer,
   Bitmap-Blit, Beleuchtung (`hle.c`)
 - `src/frontend/` – SDL2-Frontend (`emu_main.c`), Cheat-Menü und
-  Bildschirmtastatur (`trainer.c`)
+  Bildschirmtastatur (`trainer.c`), Karte (`map.c`), Heftleser (`heft.c`)
 - `tools/` – Bauskripte und Symbol
 
 ## Lizenz

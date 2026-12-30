@@ -15,6 +15,7 @@
  *   Gegenstand = Punkte > 0, Ankunft 0x41EF00 (aufheben) oder Beruehren
  *   0x4272E0 (Gold). */
 #include "map.h"
+#include "heft.h"
 #include "trainer.h"
 
 #include <stdio.h>
@@ -77,7 +78,7 @@ typedef struct MapRoom {
     uint8_t *pic;               /* pw * ph Palettenindizes */
     int n_items;
     MapItem items[MAX_ITEMS];
-    Scaled thumb, big;
+    Scaled thumb, big, mini;    /* Raster, Auswahl, Ebenen-Leiste */
     int pics_known, n_pics;     /* Bildschirmfotos (Notizen) */
 } MapRoom;
 
@@ -112,6 +113,8 @@ static char note[64];                   /* Hinweis unten in der Karte */
 static uint32_t note_until;
 static int busy_now;                    /* Spiel zeigt ein Fenster */
 static int confirm = -1;                /* Teleport: Raum der ersten Bestaetigung */
+static int ported = -1;                 /* Teleportziel: kein Durchgang */
+static NumIn num;                       /* Raumnummer eingeben (L2) */
 static int viewing = -1, del_confirm;   /* Bildbetrachter: Nummer */
 static int view_all;                    /* alle Bilder der Episode durchschalten */
 /* geladenes Foto fuer den Betrachter */
@@ -189,6 +192,18 @@ static int seen_rooms(Emu *e, uint8_t *seen)
         }
     }
     return k;
+}
+
+/* Gibt es den Raum in dieser Episode (auch noch nicht besucht)? */
+static int room_exists(Emu *e, int id)
+{
+    uint32_t epo = rd32(e, ADDR_EPISODE), tab, n, i;
+    if (!ptr_ok(epo) || !ptr_ok(tab = rd32(e, epo + 0x14))) return 0;
+    n = rd32(e, tab);
+    if (n > 400) return 0;
+    for (i = 0; i < n; i++)
+        if (rd16(e, tab + 4 + 0x28 * i) == (unsigned)id) return id > 0;
+    return 0;
 }
 
 /* ---- Dateien ---- */
@@ -358,6 +373,43 @@ static int links_of(Emu *e, int ep, int id, int *out, int max)
     return n;
 }
 
+/* Ebenen: Bereiche, die durch einen Durchgang an derselben Stelle (gleiche
+ * Zehner und Einer, z. B. 42 - 142 - 242: Haus, innen, Keller) verbunden
+ * sind, liegen uebereinander. Liefert sie als Bitmaske, samt `a` selbst. */
+static unsigned level_group(Emu *e, int ep, int a)
+{
+    EpMap *m = epm(ep);
+    unsigned g = 1u << a, old = 0;
+    int i;
+    if (!m) return g;
+    links_io(e, ep, 0);
+    while (g != old) {
+        old = g;
+        for (i = 0; i < m->n_links; i++) {
+            int x = m->link_a[i], y = m->link_b[i];
+            if (x % 100 == y % 100 && (g & (1u << x / 100 | 1u << y / 100))) g |= 1u << x / 100 | 1u << y / 100;
+        }
+    }
+    return g;
+}
+
+/* Gesehene Raeume uebereinander an der Stelle von id, von oben nach unten */
+static int levels_at(const uint8_t *seen, unsigned group, int id, int *out)
+{
+    int a, n = 0;
+    for (a = 0; a < 10; a++)
+        if ((group & 1u << a) && seen[a * 100 + id % 100]) out[n++] = a * 100 + id % 100;
+    return n;
+}
+
+/* Naechsthoehere Ebene ueber Bereich a an Stelle p, 0 = keine */
+static int level_above(const uint8_t *seen, unsigned group, int a, int p)
+{
+    while (--a >= 0)
+        if ((group & 1u << a) && seen[a * 100 + p]) return a * 100 + p;
+    return 0;
+}
+
 /* ---- Bildschirmfotos ---- */
 
 static void pic_path(Emu *e, char *p, size_t n, int ep, int id, int k)
@@ -469,6 +521,7 @@ static int teleport_room(Emu *e, int id)
     e->mem[ADDR_START_X] = e->mem[hp + 9];
     e->mem[ADDR_START_Y] = e->mem[hp + 10];
     memcpy(e->mem + ADDR_NXTROOM, &r, 2);
+    ported = id;
     emu_baton_unlock(e);
     return 1;
 }
@@ -572,9 +625,12 @@ void map_tick(Emu *e, int busy, uint32_t now)
             icons_io(e, cur_ep, 1);
         }
         /* Bereichswechsel = Durchgang (auch nach Schnellladen ueber Lastroom) */
-        if (cur_ep == ep) add_link(e, ep, cur_room, id);
-        if (last != id) add_link(e, ep, last, id);
-        links_io(e, ep, 1);
+        if (id != ported) {
+            if (cur_ep == ep) add_link(e, ep, cur_room, id);
+            if (last != id) add_link(e, ep, last, id);
+            links_io(e, ep, 1);
+        }
+        ported = -1;
         cur_ep = ep;
         cur_room = id;
         room_since = now;
@@ -594,7 +650,7 @@ void map_tick(Emu *e, int busy, uint32_t now)
 /* ---- Anzeige ---- */
 
 int map_is_open(void) { return open_; }
-void map_close(void) { open_ = 0; viewing = -1; view_all = 0; confirm = -1; }
+void map_close(void) { open_ = 0; viewing = -1; view_all = 0; confirm = -1; num.open = 0; heft_close(); }
 
 /* Bereiche (Hunderter) mit gesehenen Raeumen */
 static int areas(const uint8_t *seen, int *list)
@@ -616,6 +672,7 @@ void map_open(Emu *e)
     msg[0] = 0;
     viewing = -1;
     confirm = -1;
+    num.open = 0;
     note[0] = 0;
     if (ep < 0) {
         snprintf(msg, sizeof msg, "Kein Spiel geladen");
@@ -742,25 +799,68 @@ int map_key(Emu *e, int vk)
         del_confirm = 0;
         return 1;
     }
+    if (num.open) {                 /* Raumnummer: Enter teleportiert sofort */
+        char t[64];
+        if (vk == 0x7A) {
+            map_close();
+            return 2;
+        }
+        if (num_key(&num, vk) <= 0) return 1;
+        if (cur_ep == game_episode(e) && num.val == cur_room) snprintf(t, sizeof t, "Du bist schon in diesem Raum");
+        else if (!room_exists(e, num.val)) snprintf(t, sizeof t, "Raum %d gibt es hier nicht", num.val);
+        else if (busy_now) snprintf(t, sizeof t, "Erst Fenster im Spiel schliessen");
+        else if (!teleport_room(e, num.val)) snprintf(t, sizeof t, "Kein Held");
+        else {
+            open_ = 0;
+            return 2;
+        }
+        set_note(t);
+        return 1;
+    }
+    if (game_episode(e) >= 0 && (vk == 0x2D || (vk >= '0' && vk <= '9') || (vk >= 0x60 && vk <= 0x69))) {
+        num_open(&num, vk == 0x2D && sel > 0 ? sel : 0);
+        if (vk != 0x2D) num_key(&num, vk);
+        confirm = -1;
+        return 1;
+    }
     if (vk != 0x70) confirm = -1;
     seen_rooms(e, seen);
     if (sel >= 0 && sel < MAX_ROOM && cur_ep == game_episode(e) && sel == cur_room) seen[sel] = 1;
     switch (vk) {
-    case 0x25: if (sel >= 0) sel = step_sel(seen, sel, -1, 0); break;
-    case 0x27: if (sel >= 0) sel = step_sel(seen, sel, 1, 0); break;
-    case 0x26: if (sel >= 0) sel = step_sel(seen, sel, 0, -1); break;
-    case 0x28: if (sel >= 0) sel = step_sel(seen, sel, 0, 1); break;
+    case 0x25: case 0x27: case 0x26: case 0x28: {
+        int dx = vk == 0x25 ? -1 : vk == 0x27, dy = vk == 0x26 ? -1 : vk == 0x28, to;
+        if (sel < 0) break;
+        to = step_sel(seen, sel, dx, dy);
+        if (to == sel) {                /* sonst auf die abgedunkelte Ebene darueber */
+            uint8_t up[MAX_ROOM];
+            unsigned g = level_group(e, game_episode(e), sel / 100);
+            int base = sel / 100 * 100;
+            memset(up, 0, sizeof up);
+            for (i = 0; i < 100; i++)
+                if (!seen[base + i]) up[base + i] = level_above(seen, g, base / 100, i) != 0;
+            to = step_sel(up, sel, dx, dy);
+            if (to != sel) to = level_above(seen, g, base / 100, to % 100);
+        }
+        sel = to;
+        break;
+    }
     case 0x21: case 0x22:           /* Bild hoch/runter, L1/R1: Bereich wechseln */
         n = areas(seen, list);
         if (n < 2) break;
         for (i = 0; i < n && list[i] != area; i++) {}
         i = vk == 0x21 ? (i + n - 1) % n : (i + 1) % n;
         area = list[i];
-        if (cur_ep == game_episode(e) && cur_room / 100 == area) sel = cur_room;
-        else {
-            int id;
-            for (id = area * 100; id < area * 100 + 100 && !seen[id]; id++) {}
-            sel = id;
+        {   /* an derselben Stelle bleiben, sonst der naechstgelegene Raum */
+            int id, best = -1, bd = 1 << 30, p = sel >= 0 ? sel % 100 : 0;
+            for (id = area * 100; id < area * 100 + 100; id++) {
+                int dx = id % 10 - p % 10, dy = id % 100 / 10 - p / 10, d = dx * dx + dy * dy;
+                if (seen[id] && d < bd) {
+                    bd = d;
+                    best = id;
+                }
+            }
+            if (bd && cur_ep == game_episode(e) && cur_room / 100 == area) best = cur_room;
+            sel = best;
         }
         break;
     case 0x0D: {                    /* Kreuz/Enter: durch den Durchgang */
@@ -816,6 +916,9 @@ int map_key(Emu *e, int vk)
         open_ = 0;
         return 2;                   /* alles zu, gleich weiterspielen */
     }
+    case 'H':                       /* Options/H: Infoheft beim gewaehlten Raum */
+        if (!heft_open(e, game_episode(e), sel)) set_note("Kein Infoheft vorhanden (Ordner hefte)");
+        break;
     case 0x1B: open_ = 0; break;
     case 0x7A: open_ = 0; return 2;
     default: break;
@@ -887,6 +990,7 @@ void map_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
     uint8_t seen[MAX_ROOM];
     char s[96];
     int ep = game_episode(e), id, minx = 9, maxx = 0, miny = 9, maxy = 0, cols, rows, cw, ch, gx, gy;
+    unsigned group;
     int list[10], n_areas, k, i, gw = 372, gh = h - 60, px0 = 392;
     int cw_clip = 14 + gw, ch_clip = 26 + gh;   /* Raster nicht ueber den Rand */
     if (!open_) return;
@@ -942,10 +1046,12 @@ void map_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
         snprintf(s, sizeof s, "Bereich %d/%d", k < n_areas ? k + 1 : 1, n_areas);
         ui_text(e, pix, pitch, w, h, 12 + 8 * 20, 8, s, fg);
     }
-    /* Raster des Bereichs: nur so gross wie die gesehenen Raeume */
-    for (id = area * 100; id < area * 100 + 100; id++) {
+    /* Raster des Bereichs: nur so gross wie die gesehenen Raeume; Ebenen
+     * uebereinander teilen sich ein Raster, damit nichts verrutscht */
+    group = level_group(e, ep, area);
+    for (id = 0; id < MAX_ROOM; id++) {
         int x = id % 10, y = (id % 100) / 10;
-        if (!seen[id]) continue;
+        if (!seen[id] || !(group & 1u << id / 100)) continue;
         if (x < minx) minx = x;
         if (x > maxx) maxx = x;
         if (y < miny) miny = y;
@@ -987,9 +1093,22 @@ void map_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
     for (id = area * 100; id < area * 100 + 100; id++) {
         int x = id % 10, y = (id % 100) / 10, cx, cy;
         MapRoom *r;
-        if (!seen[id] || x < minx || x > maxx || y < miny || y > maxy) continue;
+        if (x < minx || x > maxx || y < miny || y > maxy) continue;
         cx = gx + (x - minx) * cw;
         cy = gy + (y - miny) * ch;
+        if (!seen[id]) {                /* Ebene darueber, abgedunkelt */
+            int up = level_above(seen, group, area, id % 100), px, py;
+            if (!up || cx + cw <= 10 || cx >= 14 + gw || cy + ch <= 22 || cy >= 26 + gh) continue;
+            r = get_room(e, ep, up);
+            if (r && r->pw) blit_room(r, &r->thumb, pix, pitch, cw_clip, ch_clip, cx + 1, cy + 1, cw - 2, ch - 2);
+            else ui_rect(pix, pitch, cw_clip, ch_clip, cx + 1, cy + 1, cw - 2, ch - 2, nopic, 1);
+            for (py = cy + 1 < 0 ? 0 : cy + 1; py < cy + ch - 1 && py < ch_clip; py++)
+                for (px = cx + 1 < 0 ? 0 : cx + 1; px < cx + cw - 1 && px < cw_clip; px++) {
+                    uint32_t c = pix[py * pitch + px];
+                    pix[py * pitch + px] = 0xFF000000u | (c >> 2 & 0x3F3F3Fu);
+                }
+            continue;
+        }
         r = get_room(e, ep, id);
         if (cx + cw <= 10 || cx >= 14 + gw || cy + ch <= 22 || cy >= 26 + gh) continue;
         if (r && r->pw) blit_room(r, &r->thumb, pix, pitch, cw_clip, ch_clip, cx + 1, cy + 1, cw - 2, ch - 2);
@@ -1007,6 +1126,15 @@ void map_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
                 ui_rect(pix, pitch, cw_clip, ch_clip, cx + cw - 12, cy + 3, 9, 11, 0xFF000000u, 1);
                 ui_rect(pix, pitch, cw_clip, ch_clip, cx + cw - 11, cy + 4, 7, 9, hi, 1);
                 ui_rect(pix, pitch, cw_clip, ch_clip, cx + cw - 6, cy + 8, 1, 1, 0xFF000000u, 1);
+            }
+        }
+        {
+            int lv[10], nl = levels_at(seen, group, id, lv), j;
+            if (nl > 1) {                       /* mehrere Ebenen: gestapelte Balken */
+                int by = cy + ch - 5 - 4 * nl;
+                ui_rect(pix, pitch, cw_clip, ch_clip, cx + 3, by, 14, 4 * nl + 1, 0xFF000000u, 1);
+                for (j = 0; j < nl; j++)
+                    ui_rect(pix, pitch, cw_clip, ch_clip, cx + 4, by + 1 + 4 * j, 12, 3, lv[j] == id ? hi : 0xFFAAAAAAu, 1);
             }
         }
         if (cur_ep == ep && id == cur_room) {
@@ -1034,6 +1162,7 @@ void map_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
         MapRoom *r = get_room(e, ep, sel);
         int pw = w - px0 - 12, ph = pw * 348 / 640, lx, ly;
         int to[8], nl = links_of(e, ep, sel, to, 8), j, o;
+        int lv[10], n_lv = levels_at(seen, level_group(e, ep, sel / 100), sel, lv);
         snprintf(s, sizeof s, "Raum %d%s", sel, cur_ep == ep && sel == cur_room ? "  (hier)" : "");
         ui_text(e, pix, pitch, w, h, px0, 24, s, hi);
         if (r && r->pw) blit_room(r, &r->big, pix, pitch, w, h, px0, 36, pw, ph);
@@ -1048,11 +1177,32 @@ void map_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
             ui_text(e, pix, pitch, w, h, px0, ly, s, fg);
             ly += 14;
         }
+        if (heft_page_of(e, ep, sel) > 0) {
+            snprintf(s, sizeof s, "Infoheft: Seite %d (Options/H)", heft_page_of(e, ep, sel));
+            ui_text(e, pix, pitch, w, h, px0, ly, s, fg);
+            ly += 14;
+        }
         if (nl) {
             o = snprintf(s, sizeof s, "Durchgang:");
             for (j = 0; j < nl && o < (int)sizeof s - 6; j++) o += snprintf(s + o, sizeof s - (size_t)o, " %d", to[j]);
             ui_text(e, pix, pitch, w, h, px0, ly, s, hi);
             ly += 14;
+        }
+        if (n_lv > 1) {                 /* Ebenen-Leiste, oben links beginnend */
+            int tw = pw / (n_lv < 4 ? 4 : n_lv), th = (tw - 4) * 348 / 640;
+            ui_text(e, pix, pitch, w, h, px0, ly, "Ebenen (L1/R1):", dim);
+            ly += 12;
+            for (j = 0; j < n_lv; j++) {
+                MapRoom *q = get_room(e, ep, lv[j]);
+                int x0 = px0 + j * tw;
+                uint32_t c = lv[j] == sel ? hi : cur_ep == ep && lv[j] == cur_room ? 0xFFFF5555u : fg;
+                if (q && q->pw) blit_room(q, &q->mini, pix, pitch, w, h, x0 + 1, ly + 1, tw - 6, th - 2);
+                else ui_rect(pix, pitch, w, h, x0 + 1, ly + 1, tw - 6, th - 2, nopic, 1);
+                ui_rect(pix, pitch, w, h, x0, ly, tw - 4, th, c, 0);
+                snprintf(s, sizeof s, "%d", lv[j]);
+                ui_text(e, pix, pitch, w, h, x0 + (tw - 4 - 8 * (int)strlen(s)) / 2, ly + th + 2, s, c);
+            }
+            ly += th + 14;
         }
         if (!r || !r->pw) {
             ui_text(e, pix, pitch, w, h, px0, ly, "Raum einmal betreten,", fg);
@@ -1087,9 +1237,10 @@ void map_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
     if (note[0] && SDL_GetTicks() < note_until)
         ui_text(e, pix, pitch, w, h, 12, h - 26, note, hi);
     else
-        ui_text(e, pix, pitch, w, h, 12, h - 26, "Dreieck: Teleport  Viereck: Bilder  R2: alle Bilder", dim);
+        ui_text(e, pix, pitch, w, h, 12, h - 26, "Dreieck: Teleport  L2: Raumnummer  Viereck/R2: Bilder  Options: Infoheft", dim);
     ui_text(e, pix, pitch, w, h, 12, h - 14,
             n_areas > 1 ? "Pfeile: Raum  L1/R1: Bereich  Kreuz: Durchgang  Esc/Kreis: zur\x81" "ck"
                         : "Pfeile: Raum  Esc/Kreis: zur\x81" "ck",
             dim);
+    if (num.open) num_draw(e, pix, pitch, w, h, "Teleport nach Raum", &num);
 }

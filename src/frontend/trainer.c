@@ -501,6 +501,59 @@ void ui_rect(uint32_t *pix, int pitch, int w, int h, int x0, int y0, int rw, int
                 pix[y * pitch + x] = col;
 }
 
+void num_open(NumIn *n, int val)
+{
+    n->open = 1;
+    n->val = val < 0 ? 0 : val % 1000;
+    n->pos = 2;
+    n->typed = 0;
+}
+
+int num_key(NumIn *n, int vk)
+{
+    static const int unit[3] = {100, 10, 1};
+    int u = unit[n->pos], d = n->val / u % 10;
+    if (vk >= 0x60 && vk <= 0x69) vk -= 0x30;
+    if (vk >= '0' && vk <= '9') {
+        n->val = (n->typed ? n->val * 10 % 1000 : 0) + vk - '0';
+        n->typed = 1;
+        n->pos = 2;
+        return 0;
+    }
+    switch (vk) {
+    case 0x26: n->val += ((d + 1) % 10 - d) * u; break;
+    case 0x28: n->val += ((d + 9) % 10 - d) * u; break;
+    case 0x25: n->pos = (n->pos + 2) % 3; break;
+    case 0x27: n->pos = (n->pos + 1) % 3; break;
+    case 0x08: n->val /= 10; break;
+    case 0x0D: n->open = 0; return 1;
+    case 0x1B: case 0x2D: n->open = 0; return -1;
+    default: break;
+    }
+    return 0;
+}
+
+void num_draw(Emu *e, uint32_t *pix, int pitch, int w, int h, const char *label, const NumIn *n)
+{
+    static const uint32_t bg = 0xFF0000AAu, fg = 0xFFFFFFFFu, hi = 0xFFFFFF55u, dim = 0xFF55FFFFu;
+    const uint8_t *font = e->mem + FONT_VA;
+    int bw = 264, bh = 88, x0 = (w - bw) / 2, y0 = (h - bh) / 2, i, r, x;
+    ui_rect(pix, pitch, w, h, x0, y0, bw, bh, bg, 1);
+    ui_rect(pix, pitch, w, h, x0, y0, bw, bh, dim, 0);
+    ui_text(e, pix, pitch, w, h, x0 + 12, y0 + 8, label, dim);
+    for (i = 0; i < 3; i++) {           /* Ziffern in dreifacher Groesse */
+        int cx = x0 + 84 + 34 * i, cy = y0 + 26;
+        unsigned ch = '0' + (unsigned)(n->val / (i == 0 ? 100 : i == 1 ? 10 : 1) % 10);
+        for (r = 0; r < 8; r++)
+            for (x = 0; x < 8; x++)
+                if (font[ch * 8 + (unsigned)r] & (0x80u >> x))
+                    ui_rect(pix, pitch, w, h, cx + 3 * x, cy + 3 * r, 3, 3, i == n->pos ? hi : fg, 1);
+        if (i == n->pos) ui_rect(pix, pitch, w, h, cx - 4, cy - 4, 32, 32, hi, 0);
+    }
+    ui_text(e, pix, pitch, w, h, x0 + 12, y0 + 62, "Pfeile oder Zifferntasten", fg);
+    ui_text(e, pix, pitch, w, h, x0 + 12, y0 + 74, "Kreuz/Enter: los  Kreis: zur\x81" "ck", fg);
+}
+
 void trainer_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
 {
     static const uint32_t bg = 0xFF0000AAu, fg = 0xFFFFFFFFu, hi = 0xFFFFFF55u, dim = 0xFF55FFFFu;
@@ -561,6 +614,7 @@ void trainer_draw(Emu *e, uint32_t *pix, int pitch, int w, int h)
             "Text eingeben   L3+Kreuz / Tastatur",
             "Karte           Touchpad / F9",
             "  dort: Dreieck Teleport, Viereck/R2 Bilder",
+            "  L2 Raumnummer, Options/H Infoheft",
             "Foto zum Raum   L3+Viereck / F7",
             "Tab, Pause      Create, L3+Kreis",
             "Bild strecken   Cheat-Men\x81 / F12",

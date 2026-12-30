@@ -356,6 +356,7 @@ static int do_load(Emu *e, Thread *self, uint8_t *buf, size_t len, const char *d
             emu_log(e, "Schnellspeicher: %d Nachrichten in der Schlange", n);
         }
         e->frame_serial++;
+        hle_frame_reset();
         for (i = 0; i < MAX_THREADS; i++) {
             Thread *th = e->threads[i];
             Cpu c;

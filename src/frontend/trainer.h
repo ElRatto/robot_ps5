@@ -27,6 +27,16 @@ void trainer_draw(Emu *e, uint32_t *pix, int pitch, int w, int h);
 void ui_text(Emu *e, uint32_t *pix, int pitch, int w, int h, int x0, int y0, const char *s, uint32_t col);
 void ui_rect(uint32_t *pix, int pitch, int w, int h, int x0, int y0, int rw, int rh, uint32_t col, int fill);
 
+/* Zahlenfeld (0..999): Pfeile hoch/runter aendern die Stelle, links/rechts
+ * wechseln sie, am PC gehen auch Zifferntasten */
+typedef struct NumIn {
+    int open, val, pos, typed;
+} NumIn;
+void num_open(NumIn *n, int val);
+/* 1 = bestaetigt (Zahl in val), -1 = abgebrochen, 0 = noch offen */
+int num_key(NumIn *n, int vk);
+void num_draw(Emu *e, uint32_t *pix, int pitch, int w, int h, const char *label, const NumIn *n);
+
 /* Laufende Episode: 0 Junior, 1..4 ROBOT I..IV, -1 unbekannt
  * (Episodenobjekt [0x51BB18], Wort +4) */
 int game_episode(Emu *e);

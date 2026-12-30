@@ -888,6 +888,7 @@ API(g_StretchDIBits)
         if (src + (uint32_t)ws > EMU_MEM_SIZE) break;
         memcpy(e->frame + y * 640 + xs, e->mem + src, (size_t)ws);
     }
+    if (topdown && !xs && !ys && ws == 640 && hs >= 348) hle_frame(e, bits);
     memcpy(e->palette, pal, sizeof pal);
     e->frame_w = bw > 640 ? 640 : bw;
     e->frame_h = bh > 480 ? 480 : bh;

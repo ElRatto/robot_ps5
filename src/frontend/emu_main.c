@@ -11,6 +11,7 @@
 #include "emu.h"
 #include "trainer.h"
 #include "map.h"
+#include "heft.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -212,6 +213,14 @@ static void input_vk(int vk, int down, int repeat)
     if (!vk) return;
     if (vk == 0x7A) {
         if (down && !repeat) trainer_toggle(&emu);
+        return;
+    }
+    if (heft_is_open() && vk != 0x78 && vk != 0x75 && vk != 0x77 && vk != 0x7B) {
+        if (!repeat) heft_key(vk, down);
+        if (!down) {
+            trainer_key_up(vk);
+            key_event(vk, 0, 0);
+        }
         return;
     }
     if (vk == 0x76 && !trainer_is_open() && !osk_is_open()) {   /* F7: Foto zum Raum */
@@ -767,6 +776,9 @@ static void pad_button(int button, int down)
         cursor_until = SDL_GetTicks() + 4000;
         mouse_to((int)cur_x, (int)cur_y, down ? 1 : 0);
         return;
+    case SDL_CONTROLLER_BUTTON_START:   /* Options: Spielmenue, in der Karte Infoheft */
+        input_vk(trainer_is_open() && map_is_open() ? 'H' : 0x1B, down, 0);
+        return;
     default:
         input_vk(pad_vk(button), down, 0);
     }
@@ -776,11 +788,9 @@ static void pad_button(int button, int down)
 static void pad_trigger(int right)
 {
     if (pad_l3) emu_snap_request(&emu, right ? 1 : 2);
-    else if (trainer_is_open()) {       /* R2 in der Karte: alle Bilder (wie Tab) */
-        if (right) {
-            input_vk(0x09, 1, 0);
-            input_vk(0x09, 0, 0);
-        }
+    else if (trainer_is_open()) {       /* Karte: R2 alle Bilder (Tab), L2 Nummer (Einfg) */
+        input_vk(right ? 0x09 : 0x2D, 1, 0);
+        input_vk(right ? 0x09 : 0x2D, 0, 0);
     } else if (!osk_is_open()) game_speed(right);
 }
 
@@ -863,6 +873,19 @@ static void stick_axis(int axis, int value)
 
 static void save_bmp(const char *path)
 {
+    if (heft_is_open()) {               /* Heft: volle Aufloesung aus dem Renderer */
+        SDL_Renderer *r = SDL_GetRenderer(main_win);
+        SDL_Surface *f;
+        int ww, wh;
+        SDL_GetRendererOutputSize(r, &ww, &wh);
+        f = SDL_CreateRGBSurfaceWithFormat(0, ww, wh, 32, SDL_PIXELFORMAT_ARGB8888);
+        if (!f) return;
+        heft_draw(&emu, r, ww, wh);
+        SDL_RenderReadPixels(r, NULL, SDL_PIXELFORMAT_ARGB8888, f->pixels, f->pitch);
+        SDL_SaveBMP(f, path);
+        SDL_FreeSurface(f);
+        return;
+    }
     SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, emu.frame_w, emu.frame_h, 32, SDL_PIXELFORMAT_ARGB8888);
     int x, y;
     if (!s) return;
@@ -1033,6 +1056,7 @@ int main(int argc, char **argv)
         }
         main_phase = "Makros";
         trainer_tick(SDL_GetTicks());
+        heft_tick(SDL_GetTicks(), rstick_y);
         speed_tick();
         macro_tick();
         main_phase = "Karte";
@@ -1124,8 +1148,8 @@ int main(int argc, char **argv)
             open_audio();
         }
         /* Bild */
-        if (emu.frame_serial != last_serial || trainer_overlay_active(&emu) || trainer_was_open ||
-            (int32_t)(cursor_until - SDL_GetTicks()) > -200) {
+        if (!heft_is_open() && (emu.frame_serial != last_serial || trainer_overlay_active(&emu) || trainer_was_open ||
+            (int32_t)(cursor_until - SDL_GetTicks()) > -200)) {
             void *pix;
             int pitch, x, y;
             SDL_LockMutex(emu.frame_lock);
@@ -1144,7 +1168,12 @@ int main(int argc, char **argv)
             SDL_UnlockMutex(emu.frame_lock);
             trainer_was_open = trainer_overlay_active(&emu);
         }
-        {
+        if (heft_is_open()) {
+            int ww, wh;
+            SDL_GetRendererOutputSize(ren, &ww, &wh);
+            heft_draw(&emu, ren, ww, wh);
+            SDL_RenderPresent(ren);
+        } else {
             int ww, wh;
             SDL_Rect src = {0, 0, emu.frame_w, emu.frame_h}, dst;
             double sc, asp = 1.25;
